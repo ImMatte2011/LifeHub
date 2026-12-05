@@ -7,11 +7,17 @@ type Permission = { resource: string; action: string }
 type Role = { id: number; name: string; description: string | null; permissions: Permission[] }
 const input = 'rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-zinc-100 placeholder-zinc-600 focus:border-indigo-500 focus:outline-none'
 const button = 'rounded-lg bg-zinc-800 px-3 py-2 text-sm text-zinc-200 hover:bg-zinc-700'
-const resources = ['people', 'places', 'events', 'knowledge', 'buildings', 'shared']
+const resources = [
+  { key: 'people', label: 'people' }, { key: 'places', label: 'places' },
+  { key: 'events', label: 'events' }, { key: 'knowledge', label: 'knowledge records' },
+  { key: 'buildings', label: 'buildings' }, { key: 'shared', label: 'shared data' },
+  { key: 'knowledge_schema', label: 'Add Knowledge schema' },
+  { key: 'knowledge_field', label: 'Add field to Knowledge schema' },
+]
 const actions = ['read', 'create', 'update', 'delete']
 
 function PermissionMatrix({ selected = [] }: { selected?: Permission[] }) {
-  return <div className="overflow-x-auto"><table className="w-full text-left text-xs text-zinc-400"><thead><tr><th className="py-2 pr-4 font-normal">Module</th>{actions.map((action) => <th key={action} className="px-2 py-2 font-normal">{action}</th>)}</tr></thead><tbody>{resources.map((resource) => <tr key={resource} className="border-t border-zinc-800"><th className="py-2 pr-4 font-normal">{resource}</th>{actions.map((action) => <td key={action} className="px-2 py-2"><input aria-label={`${action} ${resource}`} type="checkbox" name="permission" value={`${resource}:${action}`} defaultChecked={selected.some((permission) => permission.resource === resource && permission.action === action)} /></td>)}</tr>)}</tbody></table></div>
+  return <div className="overflow-x-auto"><table className="w-full text-left text-xs text-zinc-400"><thead><tr><th className="py-2 pr-4 font-normal">Area</th>{actions.map((action) => <th key={action} className="px-2 py-2 font-normal">{action}</th>)}</tr></thead><tbody>{resources.map(({ key, label }) => <tr key={key} className="border-t border-zinc-800"><th className="py-2 pr-4 font-normal">{label}</th>{actions.map((action) => <td key={action} className="px-2 py-2"><input aria-label={`${action} ${label}`} type="checkbox" name="permission" value={`${key}:${action}`} disabled={key.startsWith('knowledge_') && action !== 'create'} defaultChecked={selected.some((permission) => permission.resource === key && permission.action === action)} /></td>)}</tr>)}</tbody></table></div>
 }
 
 function readPermissions(form: FormData): Permission[] {

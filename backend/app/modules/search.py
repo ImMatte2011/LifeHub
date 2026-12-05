@@ -35,9 +35,11 @@ async def search_events(db, query, limit, fuzzy=False):
 
 
 async def search_knowledge(db, query, limit, fuzzy=False):
-    rank = "GREATEST(ts_rank(k.search_vector, websearch_to_tsquery('simple', :query)), similarity(k.title, :query))" if fuzzy else "ts_rank(k.search_vector, websearch_to_tsquery('simple', :query))"
-    fuzzy_clause = "OR similarity(k.title, :query) > 0.18" if fuzzy else ""
+    # Include dynamic JSONB properties, such as a calibre, team, or software version,
+    # without requiring a new fixed database column for each Knowledge type.
+    rank = "GREATEST(ts_rank(k.search_vector, websearch_to_tsquery('simple', :query)), similarity(k.title || ' ' || k.properties::text, :query))" if fuzzy else "ts_rank(k.search_vector, websearch_to_tsquery('simple', :query))"
+    fuzzy_clause = "OR similarity(k.title || ' ' || k.properties::text, :query) > 0.18" if fuzzy else ""
     return await _search(db, query, limit, f"""SELECT k.id::text AS id, 'knowledge' AS module, et.name AS entity_type, k.title,
       coalesce(k.description, '') AS summary, {rank} AS rank
       FROM knowledge.items k JOIN meta.entity_types et ON et.id = k.entity_type_id WHERE k.search_vector @@ websearch_to_tsquery('simple', :query)
-      OR k.title ILIKE '%' || :query || '%' {fuzzy_clause} ORDER BY rank DESC, k.title LIMIT :limit""", fuzzy)
+      OR k.title ILIKE '%' || :query || '%' OR k.properties::text ILIKE '%' || :query || '%' {fuzzy_clause} ORDER BY rank DESC, k.title LIMIT :limit""", fuzzy)

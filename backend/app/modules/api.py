@@ -2,11 +2,12 @@ import uuid
 from datetime import date
 from pathlib import Path
 from datetime import datetime
+from typing import Annotated
 
 from fastapi import APIRouter, Depends, File as UploadFileField, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse
-from pydantic import BaseModel, Field, model_validator
-from sqlalchemy import select, text
+from pydantic import BaseModel, Field, StringConstraints, model_validator
+from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.auth.dependencies import get_current_user
@@ -16,6 +17,22 @@ from app.domain.models import Building, Contact, EntityFile, File as StoredFile,
 from app.config import settings
 
 async def enforce_module_permission(request: Request, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+    # Schema authoring has its own role permissions rather than sharing the
+    # permission to create ordinary Knowledge records.
+    type_path = request.url.path == "/api/knowledge/types"
+    field_path = request.url.path.startswith("/api/knowledge/types/") and request.url.path.endswith("/fields")
+    if request.method == "POST" and (type_path or field_path):
+        return
+    if request.method == "GET" and type_path and user.is_system_admin:
+        return
+    if request.method == "GET" and type_path and user.role_id:
+        can_manage = await db.scalar(select(RolePermission.id).where(
+            RolePermission.role_id == user.role_id,
+            RolePermission.resource.in_(["knowledge_schema", "knowledge_field"]),
+            RolePermission.action.in_(["create", "*"]),
+        ))
+        if can_manage is not None:
+            return
     parts = request.url.path.strip("/").split("/")
     resource = parts[1] if len(parts) > 1 and parts[0] == "api" else "shared"
     if resource in {"entities", "tags", "links"}: resource = "shared"
@@ -32,6 +49,18 @@ async def enforce_module_permission(request: Request, user: User = Depends(get_c
 
 
 router = APIRouter(tags=["modules"], dependencies=[Depends(enforce_module_permission)])
+
+
+async def require_schema_permission(db: AsyncSession, user: User, resource: str):
+    if user.is_system_admin:
+        return
+    allowed = await db.scalar(select(RolePermission.id).where(
+        RolePermission.role_id == user.role_id,
+        RolePermission.resource.in_([resource, "*"]),
+        RolePermission.action.in_(["create", "*"]),
+    )) if user.role_id else None
+    if allowed is None:
+        raise HTTPException(403, f"Missing permission: {resource}.create")
 
 
 class PersonIn(BaseModel):
@@ -83,6 +112,45 @@ class KnowledgeIn(BaseModel):
     description: str | None = None
     notes: str | None = None
     properties: dict = Field(default_factory=dict)
+
+
+class KnowledgeTypeIn(BaseModel):
+    name: Annotated[str, StringConstraints(min_length=1, max_length=50, pattern=r"^[a-z][a-z0-9_]*$")]
+    label: Annotated[str, StringConstraints(min_length=1, max_length=100)]
+
+
+class KnowledgePropertyIn(BaseModel):
+    name: Annotated[str, StringConstraints(min_length=1, max_length=50, pattern=r"^[a-z][a-z0-9_]*$")]
+    label: Annotated[str, StringConstraints(min_length=1, max_length=100)]
+    data_type: str = "string"
+    required: bool = False
+    description: str | None = None
+    enum_values: list[str] | None = None
+
+    @model_validator(mode="after")
+    def valid_type_options(self):
+        if self.data_type not in {"string", "text", "integer", "number", "boolean", "date", "enum"}:
+            raise ValueError("Unsupported field data type")
+        if self.data_type == "enum" and not self.enum_values:
+            raise ValueError("Enum fields require at least one option")
+        if self.data_type != "enum" and self.enum_values:
+            raise ValueError("Options are only valid for enum fields")
+        return self
+
+
+class KnowledgePropertyCreateIn(KnowledgePropertyIn):
+    pass
+
+
+class KnowledgeTypeCreateIn(KnowledgeTypeIn):
+    properties: list[KnowledgePropertyCreateIn] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def unique_field_names(self):
+        names = [item.name for item in self.properties]
+        if len(names) != len(set(names)):
+            raise ValueError("Field names must be unique within a type")
+        return self
 
 
 class TagIn(BaseModel):
@@ -346,18 +414,51 @@ async def knowledge_types(request: Request, db: AsyncSession = Depends(get_db), 
     return [{"name": t.name, "label": t.label, "properties": await property_data(db, t.id)} for t in types]
 
 
+@router.post("/knowledge/types", status_code=201)
+async def create_knowledge_type(body: KnowledgeTypeCreateIn, request: Request, db: AsyncSession = Depends(get_db), user: User = Depends(get_current_user)):
+    await require_schema_permission(db, user, "knowledge_schema")
+    await enabled(request, "knowledge")
+    existing = await db.scalar(select(EntityType.id).where(EntityType.name == body.name))
+    if existing is not None:
+        raise HTTPException(409, "A type with this key already exists")
+    entity_type = EntityType(name=body.name, module="knowledge", label=body.label)
+    db.add(entity_type)
+    await db.flush()
+    for order, prop in enumerate(body.properties):
+        db.add(PropertyDefinition(entity_type_id=entity_type.id, name=prop.name, label=prop.label, data_type=prop.data_type, description=prop.description, required=prop.required, sort_order=order, enum_values=prop.enum_values))
+    await db.flush()
+    return {"name": entity_type.name, "label": entity_type.label, "properties": [dict(p.model_dump(), order=order, group_id=None) for order, p in enumerate(body.properties)]}
+
+
+@router.post("/knowledge/types/{type_name}/fields", status_code=201)
+async def add_knowledge_type_field(type_name: str, body: KnowledgePropertyCreateIn, request: Request, db: AsyncSession = Depends(get_db), user: User = Depends(get_current_user)):
+    await require_schema_permission(db, user, "knowledge_field")
+    await enabled(request, "knowledge")
+    entity_type = await db.scalar(select(EntityType).where(EntityType.name == type_name, EntityType.module == "knowledge"))
+    if entity_type is None:
+        raise HTTPException(404, "Knowledge type not found")
+    existing = await db.scalar(select(PropertyDefinition.id).where(PropertyDefinition.entity_type_id == entity_type.id, PropertyDefinition.name == body.name))
+    if existing is not None:
+        raise HTTPException(409, "A field with this key already exists")
+    order = await db.scalar(select(func.coalesce(func.max(PropertyDefinition.sort_order), -1) + 1).where(PropertyDefinition.entity_type_id == entity_type.id))
+    field = PropertyDefinition(entity_type_id=entity_type.id, name=body.name, label=body.label, data_type=body.data_type, description=body.description, required=body.required, sort_order=order, enum_values=body.enum_values)
+    db.add(field)
+    await db.flush()
+    return {"name": field.name, "label": field.label, "data_type": field.data_type, "required": field.required, "description": field.description, "order": field.sort_order, "enum_values": field.enum_values, "group_id": None}
+
+
 async def property_data(db, type_id):
     defs = (await db.execute(select(PropertyDefinition).where(PropertyDefinition.entity_type_id == type_id).order_by(PropertyDefinition.sort_order))).scalars()
-    return [{"name": d.name, "label": d.label, "data_type": d.data_type, "required": d.required, "order": d.sort_order, "enum_values": d.enum_values, "group_id": d.group_id} for d in defs]
+    return [{"name": d.name, "label": d.label, "data_type": d.data_type, "required": d.required, "description": d.description, "order": d.sort_order, "enum_values": d.enum_values, "group_id": d.group_id} for d in defs]
 
 
 @router.get("/knowledge")
 async def list_knowledge(request: Request, entity_type: str | None = None, q: str | None = None, db: AsyncSession = Depends(get_db), _: User = Depends(get_current_user)):
     await enabled(request, "knowledge")
-    query = select(KnowledgeItem).join(Entity, Entity.id == KnowledgeItem.id).where(Entity.deleted_at.is_(None))
-    if entity_type: query = query.join(EntityType, EntityType.id == KnowledgeItem.entity_type_id).where(EntityType.name == entity_type)
+    query = select(KnowledgeItem, EntityType.name).join(Entity, Entity.id == KnowledgeItem.id).join(EntityType, EntityType.id == KnowledgeItem.entity_type_id).where(Entity.deleted_at.is_(None))
+    if entity_type: query = query.where(EntityType.name == entity_type)
     if q: query = query.where(KnowledgeItem.title.ilike(f"%{q}%"))
-    return [knowledge_data(k) for k in (await db.execute(query.order_by(KnowledgeItem.title))).scalars()]
+    return [{**knowledge_data(item), "entity_type": type_name} for item, type_name in (await db.execute(query.order_by(KnowledgeItem.title))).all()]
 
 
 def knowledge_data(k): return {"id": str(k.id), "entity_type_id": k.entity_type_id, "title": k.title, "description": k.description, "notes": k.notes, "properties": k.properties}
@@ -372,7 +473,7 @@ async def create_knowledge(body: KnowledgeIn, request: Request, db: AsyncSession
     _validate_properties(definitions, body.properties)
     entity_id = await add_entity(db, user, f"knowledge:{entity_type.name}")
     item = KnowledgeItem(id=entity_id, entity_type_id=entity_type.id, title=body.title, description=body.description, notes=body.notes, properties=body.properties)
-    db.add(item); await db.flush(); return knowledge_data(item)
+    db.add(item); await db.flush(); return {**knowledge_data(item), "entity_type": entity_type.name}
 
 
 @router.put("/knowledge/{item_id}")
@@ -384,7 +485,7 @@ async def update_knowledge(item_id: uuid.UUID, body: KnowledgeIn, request: Reque
     if not entity_type: raise HTTPException(422, "Unknown knowledge type")
     definitions = (await db.execute(select(PropertyDefinition).where(PropertyDefinition.entity_type_id == entity_type.id))).scalars().all(); _validate_properties(definitions, body.properties)
     item.entity_type_id = entity_type.id; item.title = body.title; item.description = body.description; item.notes = body.notes; item.properties = body.properties
-    return knowledge_data(item)
+    return {**knowledge_data(item), "entity_type": entity_type.name}
 
 
 @router.delete("/knowledge/{item_id}", status_code=204)

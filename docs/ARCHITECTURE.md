@@ -18,6 +18,8 @@ Il registro di composizione elenca i moduli installati e i loro requisiti. All'a
 
 La creazione di un'entità inserisce un record in `core.entities` e il record corrispondente nella tabella del modulo nella stessa transazione. Shared associa tag, link e file attraverso quell'UUID. Knowledge valida le proprietà contro `meta.property_definitions` prima di memorizzarle in JSONB.
 
+**Knowledge** è il nome del modulo e dello schema PostgreSQL `knowledge`, non di un database separato. I tipi visibili nell'app (per esempio `book`, `ammo` e `recipe`) sono definizioni Meta in `meta.entity_types`; i loro campi sono in `meta.property_definitions`. L'azione “Add type” crea una definizione Meta e non esegue `CREATE SCHEMA`. La sezione Impostazioni amministrative “PostgreSQL schemas” crea invece un namespace vuoto nel database: non aggiunge tabelle né attiva un modulo.
+
 Le sessioni sono token opachi aleatori; il database conserva solo un HMAC-SHA-256 del token. La disabilitazione di un account revoca le sessioni esistenti. Il login consente account non amministrativi solo quando `multi_user_enabled` è attivo.
 
 ## Estensione
