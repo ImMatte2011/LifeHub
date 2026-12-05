@@ -7,6 +7,8 @@ import ProtectedRoute from './core/auth/ProtectedRoute'
 import { AuthProvider } from './core/auth/AuthContext'
 import ModulesPage from './modules/ModulesPage'
 import SettingsPage from './pages/SettingsPage'
+import AuditLogPage from './pages/AuditLogPage'
+import TimelinePage from './modules/TimelinePage'
 import { useAuth } from './core/auth/AuthContext'
 import { applyTheme, readTheme } from './core/theme'
 
@@ -23,6 +25,8 @@ function AppRoutes() {
     <Route path="/login" element={<LoginPage />} />
     <Route path="/" element={<ProtectedRoute><Layout><Dashboard /></Layout></ProtectedRoute>} />
     <Route path="/settings" element={<ProtectedRoute><Layout><SettingsPage /></Layout></ProtectedRoute>} />
+    <Route path="/admin/audit" element={<ProtectedRoute><Layout><AuditLogPage /></Layout></ProtectedRoute>} />
+    <Route path="/timeline" element={<ProtectedRoute><Layout><TimelinePage /></Layout></ProtectedRoute>} />
     <Route path="/modules/:module" element={<ProtectedRoute><Layout><ModulesPage /></Layout></ProtectedRoute>} />
     <Route path="*" element={<Navigate to="/" replace />} />
   </Routes>

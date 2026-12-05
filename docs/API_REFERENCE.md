@@ -7,7 +7,9 @@ Tutte le route applicative sono sotto `/api`. Le route autenticate ricevono `Aut
 - `POST /core/auth/login`, `POST /core/auth/logout`, `GET /core/auth/me`
 - `PATCH /core/auth/account` per aggiornare il profilo e, con password attuale, la password.
 - `GET /core/modules/active`, `GET /core/extensions`, `GET /core/settings`
+- `GET /core/admin/audit?action_prefix=&resource_type=&limit=&offset=` (solo amministratore; paginato)
 - `GET /search?q=...&module=...&tag_id=...&link_type=...&entity_type=...&limit=...`
+- `GET /events?start=...&end=...&q=...&limit=...&offset=...` (filtri usati anche dalla timeline)
 - Amministrazione: `GET/POST /core/admin/users`, `PATCH /core/admin/users/{id}`, `GET/POST /core/admin/roles`
 - `PUT /core/settings/{key}` (solo amministratore)
 - `GET/POST /core/database/schemas` (solo amministratore; crea namespace PostgreSQL vuoti)

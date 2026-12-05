@@ -1,5 +1,6 @@
 import { useAuth } from '../core/auth/AuthContext'
 import { Link } from 'react-router-dom'
+import GlobalSearch from './GlobalSearch'
 
 interface LayoutProps {
   children: React.ReactNode
@@ -17,7 +18,8 @@ export default function Layout({ children }: LayoutProps) {
             Life<span className="text-indigo-400">Hub</span>
           </Link>
 
-          <div className="flex items-center gap-4">
+          <div className="flex items-center gap-3">
+            <GlobalSearch />
             <span className="text-sm text-zinc-400 hidden sm:block">
               {user?.username}
             </span>

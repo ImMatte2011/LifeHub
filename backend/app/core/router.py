@@ -1,15 +1,15 @@
 import uuid
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field, StringConstraints
 from typing import Annotated
-from sqlalchemy import select, text
+from sqlalchemy import func, select, text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.auth.dependencies import get_current_user, require_admin
 from app.core.auth.router import router as auth_router
-from app.core.models import Module, Role, RolePermission, Setting, User
+from app.core.models import AuditLog, Module, Role, RolePermission, Setting, User
 from app.core.auth.service import hash_password, is_multi_user_enabled, write_audit
 from app.database import get_db
 
@@ -136,6 +136,46 @@ async def list_roles(db: AsyncSession = Depends(get_db), _: User = Depends(requi
     return [{"id": role.id, "name": role.name, "description": role.description,
              "permissions": by_role.get(role.id, [])}
             for role in roles]
+
+
+@router.get("/admin/audit")
+async def list_audit_log(
+    action_prefix: str | None = Query(default=None, max_length=80),
+    resource_type: str | None = Query(default=None, max_length=100),
+    limit: int = Query(default=25, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+    db: AsyncSession = Depends(get_db),
+    _: User = Depends(require_admin),
+):
+    filters = []
+    if action_prefix:
+        filters.append(AuditLog.action.startswith(action_prefix))
+    if resource_type:
+        filters.append(AuditLog.resource_type == resource_type)
+    total = await db.scalar(select(func.count(AuditLog.id)).where(*filters))
+    rows = (await db.execute(
+        select(AuditLog, User.username)
+        .outerjoin(User, User.id == AuditLog.user_id)
+        .where(*filters)
+        .order_by(AuditLog.created_at.desc(), AuditLog.id.desc())
+        .limit(limit)
+        .offset(offset)
+    )).all()
+    return {
+        "items": [{
+            "id": item.id,
+            "created_at": item.created_at,
+            "actor": username or "System",
+            "action": item.action,
+            "resource_type": item.resource_type,
+            "resource_id": str(item.resource_id) if item.resource_id else None,
+            "details": item.details,
+            "ip_address": str(item.ip_address) if item.ip_address else None,
+        } for item, username in rows],
+        "total": int(total or 0),
+        "limit": limit,
+        "offset": offset,
+    }
 
 
 @router.post("/admin/roles", status_code=201)

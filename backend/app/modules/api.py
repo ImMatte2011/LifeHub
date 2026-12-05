@@ -339,14 +339,16 @@ async def add_visit(place_id: uuid.UUID, notes: str | None = None, request: Requ
 
 
 @router.get("/events")
-async def list_events(request: Request, start: datetime | None = None, end: datetime | None = None, person_id: uuid.UUID | None = None, place_id: uuid.UUID | None = None, db: AsyncSession = Depends(get_db), _: User = Depends(get_current_user)):
+async def list_events(request: Request, start: datetime | None = None, end: datetime | None = None, person_id: uuid.UUID | None = None, place_id: uuid.UUID | None = None, q: str | None = Query(default=None, max_length=200), limit: int = Query(default=200, ge=1, le=500), offset: int = Query(default=0, ge=0), db: AsyncSession = Depends(get_db), _: User = Depends(get_current_user)):
     await enabled(request, "events")
     query = select(Event).join(Entity, Entity.id == Event.id).where(Entity.deleted_at.is_(None))
     if start: query = query.where(Event.starts_at >= start)
     if end: query = query.where(Event.starts_at < end)
     if place_id: query = query.where(Event.place_id == place_id)
     if person_id: query = query.join(Participant, Participant.event_id == Event.id).where(Participant.person_id == person_id)
-    return [event_data(e) for e in (await db.execute(query.order_by(Event.starts_at))).scalars().unique()]
+    if q: query = query.where(Event.title.ilike(f"%{q.strip()}%"))
+    query = query.order_by(Event.starts_at).limit(limit).offset(offset)
+    return [event_data(e) for e in (await db.execute(query)).scalars().unique()]
 
 
 def event_data(e): return {"id": str(e.id), "title": e.title, "description": e.description, "starts_at": e.starts_at, "ends_at": e.ends_at, "place_id": str(e.place_id) if e.place_id else None}

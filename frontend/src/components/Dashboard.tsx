@@ -68,6 +68,7 @@ export default function Dashboard() {
         </div>
         <Link to="/settings" className="inline-flex shrink-0 items-center justify-center rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-500">Open settings</Link>
       </section>
+      {modules.some((mod) => mod.name === 'events') && <Link to="/timeline" className="flex items-center justify-between rounded-xl border border-zinc-800 bg-zinc-900/50 px-5 py-4 hover:border-indigo-800"><div><h2 className="text-sm font-medium text-zinc-100">Event timeline</h2><p className="mt-1 text-xs text-zinc-500">Browse events in chronological order by month.</p></div><span className="text-indigo-400" aria-hidden="true">→</span></Link>}
 
       {/* Active modules */}
       <section>
