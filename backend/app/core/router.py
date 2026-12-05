@@ -3,7 +3,8 @@ import uuid
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field, StringConstraints
 from typing import Annotated
-from sqlalchemy import select
+from sqlalchemy import select, text
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.auth.dependencies import get_current_user, require_admin
@@ -42,6 +43,40 @@ class RoleUpdate(BaseModel):
     name: str | None = None
     description: str | None = None
     permissions: list[dict[str, str]] | None = None
+
+
+class DatabaseSchemaCreate(BaseModel):
+    name: Annotated[str, StringConstraints(min_length=1, max_length=63, pattern=r"^[a-z][a-z0-9_]*$")]
+
+
+class BackupScheduleUpdate(BaseModel):
+    interval_hours: int = Field(ge=1, le=720)
+    retention_days: int = Field(ge=1, le=365)
+
+
+@router.get("/database/schemas")
+async def list_database_schemas(db: AsyncSession = Depends(get_db), _: User = Depends(require_admin)):
+    result = await db.execute(text("SELECT schema_name FROM information_schema.schemata ORDER BY schema_name"))
+    return [row[0] for row in result.all() if row[0] != "information_schema" and not row[0].startswith("pg_")]
+
+
+@router.post("/database/schemas", status_code=201)
+async def create_database_schema(body: DatabaseSchemaCreate, request: Request, db: AsyncSession = Depends(get_db), admin: User = Depends(require_admin)):
+    reserved = {"public", "core", "meta", "shared", "people", "places", "events", "knowledge", "buildings"}
+    if body.name in reserved or body.name.startswith("pg_"):
+        raise HTTPException(422, "This schema name is reserved by LifeHub or PostgreSQL")
+    exists = await db.scalar(text("SELECT schema_name FROM information_schema.schemata WHERE schema_name = :name"), {"name": body.name})
+    if exists:
+        raise HTTPException(409, "A database schema with this name already exists")
+    try:
+        # The identifier is interpolated only after strict lowercase slug validation.
+        await db.execute(text(f'CREATE SCHEMA "{body.name}"'))
+    except DBAPIError as error:
+        await db.rollback()
+        raise HTTPException(403, "The database account cannot create schemas") from error
+    await write_audit(db, "database.schema.create", user_id=admin.id, resource_type="database_schema",
+                      details={"name": body.name}, ip_address=request.client.host if request.client else None)
+    return {"name": body.name, "created": True}
 
 
 @router.get("/admin/users")
@@ -153,6 +188,31 @@ async def update_setting(key: str, body: dict, db: AsyncSession = Depends(get_db
         raise HTTPException(404, "Setting not found")
     setting.value = body
     return {"key": key, "value": setting.value}
+
+
+@router.get("/operations/backup-settings")
+async def get_backup_settings(db: AsyncSession = Depends(get_db), admin: User = Depends(require_admin)):
+    schedule = await db.get(Setting, "backup_schedule")
+    last_backup = await db.get(Setting, "backup_last_success")
+    return {
+        "interval_hours": int((schedule.value if schedule else {}).get("interval_hours", 24)),
+        "retention_days": int((schedule.value if schedule else {}).get("retention_days", 14)),
+        "last_success": (last_backup.value if last_backup else {}).get("at"),
+        "database_file": (last_backup.value if last_backup else {}).get("database_file"),
+        "uploads_file": (last_backup.value if last_backup else {}).get("uploads_file"),
+    }
+
+
+@router.put("/operations/backup-settings")
+async def set_backup_settings(body: BackupScheduleUpdate, db: AsyncSession = Depends(get_db), admin: User = Depends(require_admin)):
+    schedule = await db.get(Setting, "backup_schedule")
+    value = {"interval_hours": body.interval_hours, "retention_days": body.retention_days}
+    if schedule is None:
+        db.add(Setting(key="backup_schedule", value=value, description="Automatic database and uploaded-file backup schedule"))
+    else:
+        schedule.value = value
+    await write_audit(db, "operations.backup_schedule.update", user_id=admin.id, details=value)
+    return value
 
 
 @router.get("/modules/active")

@@ -8,6 +8,8 @@ export default function LoginPage() {
   const navigate = useNavigate()
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
+  const [otpCode, setOtpCode] = useState('')
+  const [needsMfa, setNeedsMfa] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
 
@@ -16,10 +18,13 @@ export default function LoginPage() {
     setError(null)
     setLoading(true)
     try {
-      await login(username, password)
+      await login(username, password, needsMfa ? otpCode : undefined)
       navigate('/', { replace: true })
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'Connection error')
+      if (err instanceof ApiError && err.message === 'MFA_REQUIRED') {
+        setNeedsMfa(true)
+        setError('Enter the code from your authenticator app or one of your recovery codes.')
+      } else setError(err instanceof ApiError ? err.message : 'Connection error')
     } finally {
       setLoading(false)
     }
@@ -53,6 +58,8 @@ export default function LoginPage() {
               autoComplete="username"
             />
           </div>
+
+          {needsMfa && <div className="space-y-1"><label className="block text-xs font-medium uppercase tracking-widest text-zinc-400">Authenticator or recovery code</label><input autoFocus required value={otpCode} onChange={(event) => setOtpCode(event.target.value)} className="w-full rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-2.5 text-sm text-zinc-100 focus:border-indigo-500 focus:outline-none" autoComplete="one-time-code" inputMode="numeric" /></div>}
 
           <div className="space-y-1">
             <label className="block text-xs font-medium text-zinc-400 uppercase tracking-widest">

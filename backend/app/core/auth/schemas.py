@@ -6,6 +6,7 @@ from pydantic import BaseModel
 class LoginRequest(BaseModel):
     username: str
     password: str
+    otp_code: str | None = None
 
 
 class UserResponse(BaseModel):
@@ -16,6 +17,7 @@ class UserResponse(BaseModel):
     is_active: bool
     is_system_admin: bool
     role_id: int | None
+    mfa_enabled: bool = False
 
     model_config = {"from_attributes": True}
 

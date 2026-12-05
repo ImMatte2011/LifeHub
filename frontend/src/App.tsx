@@ -1,3 +1,4 @@
+import { useEffect } from 'react'
 import { Navigate, Route, Routes } from 'react-router-dom'
 import Dashboard from './components/Dashboard'
 import Layout from './components/Layout'
@@ -5,24 +6,32 @@ import LoginPage from './core/auth/LoginPage'
 import ProtectedRoute from './core/auth/ProtectedRoute'
 import { AuthProvider } from './core/auth/AuthContext'
 import ModulesPage from './modules/ModulesPage'
+import SettingsPage from './pages/SettingsPage'
+import { useAuth } from './core/auth/AuthContext'
+import { applyTheme, readTheme } from './core/theme'
+
+function AppRoutes() {
+  const { user } = useAuth()
+  useEffect(() => {
+    const update = () => applyTheme(user ? readTheme(user.id) : { mode: 'dark', background: '#11131a', accent: '#818cf8' })
+    update()
+    window.addEventListener('lifehub-theme-change', update)
+    return () => window.removeEventListener('lifehub-theme-change', update)
+  }, [user?.id])
+
+  return <Routes>
+    <Route path="/login" element={<LoginPage />} />
+    <Route path="/" element={<ProtectedRoute><Layout><Dashboard /></Layout></ProtectedRoute>} />
+    <Route path="/settings" element={<ProtectedRoute><Layout><SettingsPage /></Layout></ProtectedRoute>} />
+    <Route path="/modules/:module" element={<ProtectedRoute><Layout><ModulesPage /></Layout></ProtectedRoute>} />
+    <Route path="*" element={<Navigate to="/" replace />} />
+  </Routes>
+}
 
 export default function App() {
   return (
     <AuthProvider>
-      <Routes>
-        <Route path="/login" element={<LoginPage />} />
-        <Route
-          path="/"
-          element={
-            <ProtectedRoute>
-            <Layout><Dashboard /></Layout>
-            </ProtectedRoute>
-          }
-        />
-        <Route path="/modules/:module" element={<ProtectedRoute><Layout><ModulesPage /></Layout></ProtectedRoute>} />
-        {/* Fallback: redirect a root */}
-        <Route path="*" element={<Navigate to="/" replace />} />
-      </Routes>
+      <AppRoutes />
     </AuthProvider>
   )
 }

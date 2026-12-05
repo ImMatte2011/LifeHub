@@ -35,7 +35,7 @@ def audit_domain_changes(session: SyncSession, _flush_context, _instances) -> No
     existing = [obj for obj in session.new.union(session.dirty).union(session.deleted)
                 if getattr(getattr(type(obj), "__table__", None), "schema", None) in {"meta", "shared", "people", "places", "events", "knowledge", "buildings"}
                 or getattr(getattr(type(obj), "__table__", None), "schema", None) == "core"
-                and getattr(getattr(type(obj), "__table__", None), "name", None) in {"users", "roles", "role_permissions", "settings", "entities", "modules", "features", "module_dependencies"}]
+                and getattr(getattr(type(obj), "__table__", None), "name", None) in {"users", "roles", "role_permissions", "settings", "entities", "modules", "features", "module_dependencies", "user_recovery_codes"}]
     for obj in existing:
         table = type(obj).__table__
         state = "delete" if obj in session.deleted else "create" if obj in session.new else "update"

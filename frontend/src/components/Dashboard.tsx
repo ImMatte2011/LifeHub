@@ -3,6 +3,7 @@ import { api } from '../core/api'
 import { useAuth } from '../core/auth/AuthContext'
 import { Link } from 'react-router-dom'
 import AdminPanel from './AdminPanel'
+import KnowledgeSchemaManager from './KnowledgeSchemaManager'
 
 interface Module {
   name: string
@@ -54,10 +55,19 @@ export default function Dashboard() {
       {/* Welcome */}
       <div>
         <h1 className="text-2xl font-semibold text-zinc-100">
-          Welcome back, {user?.display_name ?? user?.username}
+          Welcome back, {user?.display_name || user?.username}
         </h1>
         <p className="text-zinc-500 mt-1 text-sm">LifeHub is running.</p>
       </div>
+
+      <section className="flex flex-col gap-4 rounded-2xl border border-indigo-900/60 bg-indigo-950/20 p-5 sm:flex-row sm:items-center sm:justify-between">
+        <div>
+          <h2 className="text-sm font-semibold text-zinc-100">Security and backups</h2>
+          <p className="mt-1 text-sm text-zinc-400">Set up authenticator codes and recovery codes. Admins can choose automatic backup frequency and retention.</p>
+          <p className="mt-2 text-xs text-zinc-500">Two-factor authentication: {user?.mfa_enabled ? 'On' : 'Not set up'} · Automatic backups: database and uploaded files</p>
+        </div>
+        <Link to="/settings" className="inline-flex shrink-0 items-center justify-center rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-500">Open settings</Link>
+      </section>
 
       {/* Active modules */}
       <section>
@@ -107,6 +117,8 @@ export default function Dashboard() {
           </div>
         )}
       </section>
+
+      {modules.some((mod) => mod.name === 'knowledge') && <KnowledgeSchemaManager />}
 
       {/* System info (admin only) */}
       {user?.is_system_admin && (

@@ -9,3 +9,36 @@
     @apply bg-zinc-950 text-zinc-100 antialiased;
   }
 }
+
+html[data-theme='light'] { color-scheme: light; }
+html[data-theme='light'] body { background: #f4f4f5; color: #18181b; }
+html[data-theme='light'] .bg-zinc-950 { background-color: #fafafa !important; }
+html[data-theme='light'] .bg-zinc-950\/80 { background-color: rgb(250 250 250 / 90%) !important; }
+html[data-theme='light'] .bg-zinc-950\/50 { background-color: #f4f4f5 !important; }
+html[data-theme='light'] .bg-zinc-900 { background-color: #ffffff !important; }
+html[data-theme='light'] .bg-zinc-900\/50 { background-color: #ffffff !important; }
+html[data-theme='light'] .bg-zinc-800 { background-color: #e4e4e7 !important; }
+html[data-theme='light'] .text-zinc-100 { color: #18181b !important; }
+html[data-theme='light'] .text-zinc-200 { color: #27272a !important; }
+html[data-theme='light'] .text-zinc-300 { color: #3f3f46 !important; }
+html[data-theme='light'] .text-zinc-400 { color: #52525b !important; }
+html[data-theme='light'] .text-zinc-500 { color: #71717a !important; }
+html[data-theme='light'] .text-zinc-600 { color: #71717a !important; }
+html[data-theme='light'] .border-zinc-800 { border-color: #d4d4d8 !important; }
+html[data-theme='light'] .border-zinc-700 { border-color: #a1a1aa !important; }
+html[data-theme='light'] .placeholder-zinc-600::placeholder { color: #71717a !important; }
+html[data-theme='light'] .text-indigo-400 { color: #4f46e5 !important; }
+html[data-theme='light'] .bg-indigo-950 { background-color: #e0e7ff !important; }
+html[data-theme='light'] .border-indigo-800\/50 { border-color: #a5b4fc !important; }
+
+html[data-theme='custom'] { color-scheme: dark; }
+html[data-theme='custom'] body { background: var(--lifehub-background, #11131a); color: #f4f4f5; }
+html[data-theme='custom'] .bg-zinc-950 { background-color: var(--lifehub-background, #11131a) !important; }
+html[data-theme='custom'] .bg-zinc-950\/80 { background-color: color-mix(in srgb, var(--lifehub-background, #11131a) 90%, transparent) !important; }
+html[data-theme='custom'] .bg-zinc-950\/50,
+html[data-theme='custom'] .bg-zinc-900,
+html[data-theme='custom'] .bg-zinc-900\/50 { background-color: color-mix(in srgb, var(--lifehub-background, #11131a) 84%, white) !important; }
+html[data-theme='custom'] .bg-zinc-800 { background-color: color-mix(in srgb, var(--lifehub-background, #11131a) 72%, white) !important; }
+html[data-theme='custom'] .bg-indigo-600 { background-color: var(--lifehub-accent, #818cf8) !important; }
+html[data-theme='custom'] .text-indigo-400 { color: var(--lifehub-accent, #818cf8) !important; }
+html[data-theme='custom'] .accent-indigo-500 { accent-color: var(--lifehub-accent, #818cf8) !important; }

@@ -15,6 +15,7 @@ export interface User {
   is_active: boolean
   is_system_admin: boolean
   role_id: number | null
+  mfa_enabled: boolean
 }
 
 interface AuthState {
@@ -24,8 +25,9 @@ interface AuthState {
 }
 
 interface AuthContextType extends AuthState {
-  login: (username: string, password: string) => Promise<void>
+  login: (username: string, password: string, otpCode?: string) => Promise<void>
   logout: () => Promise<void>
+  updateUser: (user: User) => void
 }
 
 const AuthContext = createContext<AuthContextType | null>(null)
@@ -57,10 +59,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     loadMe()
   }, [loadMe])
 
-  const login = useCallback(async (username: string, password: string) => {
+  const login = useCallback(async (username: string, password: string, otpCode?: string) => {
     const data = await api.post<{ token: string; user: User }>('/core/auth/login', {
       username,
       password,
+      ...(otpCode ? { otp_code: otpCode } : {}),
     })
     setStoredToken(data.token)
     setState((s) => ({ ...s, user: data.user, isLoading: false }))
@@ -75,8 +78,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   }, [])
 
+  const updateUser = useCallback((user: User) => {
+    setState((current) => ({ ...current, user }))
+  }, [])
+
   return (
-    <AuthContext.Provider value={{ ...state, login, logout }}>
+      <AuthContext.Provider value={{ ...state, login, logout, updateUser }}>
       {children}
     </AuthContext.Provider>
   )

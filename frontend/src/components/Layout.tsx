@@ -19,8 +19,9 @@ export default function Layout({ children }: LayoutProps) {
 
           <div className="flex items-center gap-4">
             <span className="text-sm text-zinc-400 hidden sm:block">
-              {user?.display_name ?? user?.username}
+              {user?.username}
             </span>
+            <Link to="/settings" className="text-xs text-zinc-400 hover:text-zinc-100">Settings</Link>
             <button
               onClick={logout}
               className="text-xs text-zinc-500 hover:text-zinc-200 transition-colors font-medium uppercase tracking-wider"
