@@ -10,6 +10,11 @@
   }
 }
 
+@layer components {
+  .menu-link { @apply flex items-center justify-between gap-3 rounded-xl px-3 py-2.5 text-sm text-zinc-300 transition hover:bg-zinc-900 hover:text-white focus:outline-none focus:ring-2 focus:ring-indigo-400; }
+  .menu-link kbd { @apply rounded-md border border-zinc-800 bg-zinc-900 px-1.5 py-0.5 text-[10px] tracking-wide text-zinc-500; }
+}
+
 html[data-theme='light'] { color-scheme: light; }
 html[data-theme='light'] body { background: #f4f4f5; color: #18181b; }
 html[data-theme='light'] .bg-zinc-950 { background-color: #fafafa !important; }

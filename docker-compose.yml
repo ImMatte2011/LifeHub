@@ -86,7 +86,7 @@ services:
       - ./backups:/backups
       - uploads_data:/data:ro
     depends_on:
-      db:
+      backend:
         condition: service_healthy
     mem_limit: 256m
     logging:

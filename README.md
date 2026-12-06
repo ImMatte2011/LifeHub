@@ -9,7 +9,7 @@ LifeHub è una piattaforma personale self-hosted, modulare e basata su PostgreSQ
 3. Avviare con `docker compose up -d --build`.
 4. Aprire `http://<server>:3000`. L'utente iniziale è quello configurato con `ADMIN_USERNAME` e `ADMIN_PASSWORD`.
 
-Il backend esegue le migrazioni Alembic prima dell'avvio. Per includere i backup automatici avviare anche il profilo operations: `docker compose --profile operations up -d`.
+Il backend esegue le migrazioni Alembic prima dell'avvio. Il servizio di backup automatico è incluso in `docker compose up -d --build`.
 
 ## Configurazione
 
@@ -40,7 +40,7 @@ Le modifiche a `instance.yaml` richiedono il riavvio del backend. I record dei m
 
 ## Backup e ripristino
 
-Il servizio del profilo `operations` crea un dump PostgreSQL giornaliero, verifica che sia leggibile e applica la retention configurata. I file sono salvati in `backups/`, quindi includere quella cartella nella strategia di backup esterna del server. Vedere [docs/OPERATIONS.md](docs/OPERATIONS.md) per il ripristino.
+Il servizio automatico crea un dump PostgreSQL e un archivio separato degli allegati selezionati, verificando entrambi. Da **Administration → Automatic backups** si impostano frequenza, retention, formati degli allegati e dimensione massima inclusa. I file sono salvati in `backups/`, quindi includere quella cartella nella strategia di backup esterna del server. Vedere [docs/OPERATIONS.md](docs/OPERATIONS.md) per il ripristino.
 
 ## Sviluppo
 

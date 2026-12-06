@@ -1,7 +1,7 @@
 import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from pydantic import BaseModel, Field, StringConstraints
+from pydantic import BaseModel, Field, StringConstraints, field_validator
 from typing import Annotated
 from sqlalchemy import func, select, text
 from sqlalchemy.exc import DBAPIError
@@ -52,6 +52,16 @@ class DatabaseSchemaCreate(BaseModel):
 class BackupScheduleUpdate(BaseModel):
     interval_hours: int = Field(ge=1, le=720)
     retention_days: int = Field(ge=1, le=365)
+    attachment_types: list[str] = Field(default_factory=lambda: ["images", "pdf", "videos", "documents", "audio", "archives", "other"])
+    max_attachment_size_mb: int = Field(default=0, ge=0, le=10240)
+
+    @field_validator("attachment_types")
+    @classmethod
+    def valid_attachment_types(cls, value: list[str]) -> list[str]:
+        allowed = {"images", "pdf", "videos", "documents", "audio", "archives", "other"}
+        if len(value) != len(set(value)) or not set(value).issubset(allowed):
+            raise ValueError("Unsupported or repeated attachment backup category")
+        return value
 
 
 @router.get("/database/schemas")
@@ -237,16 +247,19 @@ async def get_backup_settings(db: AsyncSession = Depends(get_db), admin: User = 
     return {
         "interval_hours": int((schedule.value if schedule else {}).get("interval_hours", 24)),
         "retention_days": int((schedule.value if schedule else {}).get("retention_days", 14)),
+        "attachment_types": (schedule.value if schedule else {}).get("attachment_types", ["images", "pdf", "videos", "documents", "audio", "archives", "other"]),
+        "max_attachment_size_mb": int((schedule.value if schedule else {}).get("max_attachment_size_mb", 0)),
         "last_success": (last_backup.value if last_backup else {}).get("at"),
         "database_file": (last_backup.value if last_backup else {}).get("database_file"),
         "uploads_file": (last_backup.value if last_backup else {}).get("uploads_file"),
+        "attachment_count": (last_backup.value if last_backup else {}).get("attachment_count"),
     }
 
 
 @router.put("/operations/backup-settings")
 async def set_backup_settings(body: BackupScheduleUpdate, db: AsyncSession = Depends(get_db), admin: User = Depends(require_admin)):
     schedule = await db.get(Setting, "backup_schedule")
-    value = {"interval_hours": body.interval_hours, "retention_days": body.retention_days}
+    value = {"interval_hours": body.interval_hours, "retention_days": body.retention_days, "attachment_types": body.attachment_types, "max_attachment_size_mb": body.max_attachment_size_mb}
     if schedule is None:
         db.add(Setting(key="backup_schedule", value=value, description="Automatic database and uploaded-file backup schedule"))
     else:

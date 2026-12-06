@@ -28,7 +28,11 @@ Prima dell'aggiornamento vengono creati e verificati un dump PostgreSQL e un arc
 docker compose logs -f --tail=100
 ```
 
-Un job automatico esegue ogni giorno il backup sia del database sia del volume file. Gli archivi sono scritti in `backups/`, verificati dopo la creazione e rimossi dopo 14 giorni. Modifica `BACKUP_INTERVAL_SECONDS` e `BACKUP_RETENTION_DAYS` in `.env` per cambiare frequenza e conservazione. Copia periodicamente la cartella `backups/` su un altro disco o dispositivo: il backup sullo stesso SSD non protegge da un guasto del disco.
+Il servizio automatico crea un dump verificato del database e un archivio separato degli allegati. Da **Administration → Automatic backups** puoi impostare intervallo, giorni di conservazione, categorie incluse (immagini, PDF, video, documenti, audio, archivi e altri formati) e dimensione massima per singolo allegato. `0` significa nessun limite. Per impostazione iniziale sono selezionate tutte le categorie e non c'è un limite di dimensione.
+
+La selezione degli allegati si basa sul formato MIME registrato al caricamento e, come riserva, sull'estensione del nome del file. Il dump del database viene sempre completo; la selezione si applica solo all'archivio binario degli allegati. Perciò, se escludi una categoria o file sopra il limite, i relativi record e riferimenti resteranno nel dump, ma i file esclusi non saranno recuperabili da quell'archivio. Nella pagina Administration viene mostrato anche il numero di allegati inclusi nell'ultimo backup automatico.
+
+Gli archivi sono scritti in `backups/` e rimossi dopo il periodo di conservazione. `BACKUP_INTERVAL_SECONDS` e `BACKUP_RETENTION_DAYS` in `.env` sono i valori iniziali di riserva; le impostazioni salvate nell'applicazione hanno la precedenza. Copia periodicamente la cartella `backups/` su un altro disco o dispositivo: il backup sullo stesso SSD non protegge da un guasto del disco.
 
 ## Ripristino
 

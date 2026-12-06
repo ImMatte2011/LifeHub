@@ -67,12 +67,13 @@ compose_up() {
 
 backup() {
   mkdir -p "$BACKUP_DIR"
-  local stamp db_tmp db_file uploads_tmp uploads_file
+  local stamp db_tmp db_file uploads_tmp uploads_file manifest attachment_count retention_setting
   stamp="$(date -u +%Y%m%dT%H%M%SZ)"
   db_tmp="$BACKUP_DIR/lifehub-${stamp}.dump.partial"
   db_file="$BACKUP_DIR/lifehub-${stamp}.dump"
   uploads_tmp="$BACKUP_DIR/lifehub-${stamp}-uploads.tar.gz.partial"
   uploads_file="$BACKUP_DIR/lifehub-${stamp}-uploads.tar.gz"
+  manifest="$(mktemp)"
   local db_service db_user db_name volume_name
   db_service="$("${COMPOSE[@]}" ps -q db)"
   [[ -n "$db_service" ]] || { echo "Database container is not running. Start LifeHub before taking a backup." >&2; exit 1; }
@@ -83,13 +84,22 @@ backup() {
   docker exec "$db_service" sh -lc "pg_dump --format=custom --no-owner --username='$db_user' --dbname='$db_name'" > "$db_tmp"
   docker exec -i "$db_service" sh -lc "pg_restore --list" < "$db_tmp" >/dev/null
   mv "$db_tmp" "$db_file"
-  docker run --rm -v "${volume_name}:/data:ro" alpine:3.20 sh -c 'cd /data && tar czf - .' > "$uploads_tmp"
+  docker exec -i "$db_service" psql --username "$db_user" --dbname "$db_name" --set ON_ERROR_STOP=1 --tuples-only --no-align < scripts/backup-files.sql > "$manifest"
+  attachment_count="$(wc -l < "$manifest" | tr -d ' ')"
+  if [[ -s "$manifest" ]]; then
+    docker run --rm -v "${volume_name}:/data:ro" -v "${manifest}:/files.txt:ro" alpine:3.20 sh -c 'tar czf - -C /data -T /files.txt' > "$uploads_tmp"
+  else
+    docker run --rm -v "${volume_name}:/data:ro" alpine:3.20 sh -c 'mkdir -p /tmp/lifehub-empty && : > /tmp/lifehub-empty/.lifehub-empty && tar czf - -C /tmp/lifehub-empty .' > "$uploads_tmp"
+  fi
   tar -tzf "$uploads_tmp" >/dev/null
   mv "$uploads_tmp" "$uploads_file"
-  find "$BACKUP_DIR" -type f \( -name 'lifehub-*.dump' -o -name 'lifehub-*-uploads.tar.gz' \) -mtime "+$RETENTION_DAYS" -delete
+  retention_setting="$(docker exec "$db_service" psql --username "$db_user" --dbname "$db_name" --tuples-only --no-align --command "SELECT value->>'retention_days' FROM core.settings WHERE key='backup_schedule'")"
+  case "$retention_setting" in ''|*[!0-9]*) retention_setting="$RETENTION_DAYS";; esac
+  find "$BACKUP_DIR" -type f \( -name 'lifehub-*.dump' -o -name 'lifehub-*-uploads.tar.gz' \) -mtime "+$retention_setting" -delete
+  rm -f "$manifest"
   echo "Verified backups created:"
   echo "  $db_file"
-  echo "  $uploads_file"
+  echo "  $uploads_file ($attachment_count attachments)"
 }
 
 restore() {

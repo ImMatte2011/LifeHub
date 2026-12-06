@@ -25,6 +25,7 @@ function AppRoutes() {
     <Route path="/login" element={<LoginPage />} />
     <Route path="/" element={<ProtectedRoute><Layout><Dashboard /></Layout></ProtectedRoute>} />
     <Route path="/settings" element={<ProtectedRoute><Layout><SettingsPage /></Layout></ProtectedRoute>} />
+    <Route path="/administration" element={<ProtectedRoute><Layout><SettingsPage section="administration" /></Layout></ProtectedRoute>} />
     <Route path="/admin/audit" element={<ProtectedRoute><Layout><AuditLogPage /></Layout></ProtectedRoute>} />
     <Route path="/timeline" element={<ProtectedRoute><Layout><TimelinePage /></Layout></ProtectedRoute>} />
     <Route path="/modules/:module" element={<ProtectedRoute><Layout><ModulesPage /></Layout></ProtectedRoute>} />

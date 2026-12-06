@@ -92,6 +92,7 @@ class Person(Base):
     display_name: Mapped[str] = mapped_column(String(255), nullable=False)
     first_name: Mapped[str | None] = mapped_column(String(100)); last_name: Mapped[str | None] = mapped_column(String(100))
     birthday: Mapped[datetime | None] = mapped_column(DateTime(timezone=True)); notes: Mapped[str | None] = mapped_column(Text)
+    properties: Mapped[dict] = mapped_column(JSONB, default=dict, nullable=False)
     search_vector = mapped_column(TSVECTOR, __import__("sqlalchemy").Computed("to_tsvector('simple', coalesce(display_name,'') || ' ' || coalesce(notes,''))", persisted=True), nullable=True)
 
 
@@ -117,6 +118,7 @@ class Place(Base):
     name: Mapped[str] = mapped_column(String(255), nullable=False); description: Mapped[str | None] = mapped_column(Text)
     address: Mapped[str | None] = mapped_column(Text); latitude: Mapped[float | None] = mapped_column()
     longitude: Mapped[float | None] = mapped_column()
+    properties: Mapped[dict] = mapped_column(JSONB, default=dict, nullable=False)
     search_vector = mapped_column(TSVECTOR, __import__("sqlalchemy").Computed("to_tsvector('simple', coalesce(name,'') || ' ' || coalesce(description,''))", persisted=True), nullable=True)
 
 
@@ -134,6 +136,7 @@ class Event(Base):
     title: Mapped[str] = mapped_column(String(255), nullable=False); description: Mapped[str | None] = mapped_column(Text)
     starts_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False); ends_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     place_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("places.places.id", ondelete="SET NULL"))
+    properties: Mapped[dict] = mapped_column(JSONB, default=dict, nullable=False)
     search_vector = mapped_column(TSVECTOR, __import__("sqlalchemy").Computed("to_tsvector('simple', coalesce(title,'') || ' ' || coalesce(description,''))", persisted=True), nullable=True)
 
 
@@ -158,3 +161,4 @@ class Building(Base):
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("core.entities.id", ondelete="CASCADE"), primary_key=True)
     name: Mapped[str] = mapped_column(String(255), nullable=False)
     address: Mapped[str | None] = mapped_column(Text)
+    properties: Mapped[dict] = mapped_column(JSONB, default=dict, nullable=False)

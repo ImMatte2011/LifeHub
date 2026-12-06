@@ -21,6 +21,9 @@ async def enforce_module_permission(request: Request, user: User = Depends(get_c
     # permission to create ordinary Knowledge records.
     type_path = request.url.path == "/api/knowledge/types"
     field_path = request.url.path.startswith("/api/knowledge/types/") and request.url.path.endswith("/fields")
+    domain_field_path = request.url.path.startswith("/api/domain-schemas/") and request.url.path.endswith("/fields")
+    if domain_field_path and request.method in {"GET", "POST"}:
+        return
     if request.method == "POST" and (type_path or field_path):
         return
     if request.method == "GET" and type_path and user.is_system_admin:
@@ -35,7 +38,7 @@ async def enforce_module_permission(request: Request, user: User = Depends(get_c
             return
     parts = request.url.path.strip("/").split("/")
     resource = parts[1] if len(parts) > 1 and parts[0] == "api" else "shared"
-    if resource in {"entities", "tags", "links"}: resource = "shared"
+    if resource in {"entities", "tags", "links", "files"}: resource = "shared"
     if resource not in {"people", "places", "events", "knowledge", "buildings", "shared"} or user.is_system_admin:
         return
     action = {"GET": "read", "POST": "create", "PUT": "update", "PATCH": "update", "DELETE": "delete"}.get(request.method, "read")
@@ -69,6 +72,7 @@ class PersonIn(BaseModel):
     last_name: str | None = None
     birthday: datetime | None = None
     notes: str | None = None
+    properties: dict = Field(default_factory=dict)
 
 
 class ContactIn(BaseModel):
@@ -90,6 +94,7 @@ class PlaceIn(BaseModel):
     address: str | None = None
     latitude: float | None = Field(default=None, ge=-90, le=90)
     longitude: float | None = Field(default=None, ge=-180, le=180)
+    properties: dict = Field(default_factory=dict)
 
     @model_validator(mode="after")
     def coordinates_are_a_pair(self):
@@ -104,6 +109,7 @@ class EventIn(BaseModel):
     starts_at: datetime
     ends_at: datetime | None = None
     place_id: uuid.UUID | None = None
+    properties: dict = Field(default_factory=dict)
 
 
 class KnowledgeIn(BaseModel):
@@ -129,7 +135,7 @@ class KnowledgePropertyIn(BaseModel):
 
     @model_validator(mode="after")
     def valid_type_options(self):
-        if self.data_type not in {"string", "text", "integer", "number", "boolean", "date", "enum"}:
+        if self.data_type not in {"string", "text", "file_path", "integer", "number", "boolean", "date", "enum"}:
             raise ValueError("Unsupported field data type")
         if self.data_type == "enum" and not self.enum_values:
             raise ValueError("Enum fields require at least one option")
@@ -168,6 +174,7 @@ class LinkIn(BaseModel):
 class BuildingIn(BaseModel):
     name: str
     address: str | None = None
+    properties: dict = Field(default_factory=dict)
 
 
 async def enabled(request: Request, name: str, extension: str | None = None):
@@ -197,12 +204,13 @@ async def list_people(request: Request, q: str | None = None, db: AsyncSession =
 
 def person_data(p):
     return {"id": str(p.id), "display_name": p.display_name, "first_name": p.first_name, "last_name": p.last_name,
-            "birthday": p.birthday, "notes": p.notes}
+            "birthday": p.birthday, "notes": p.notes, "properties": p.properties or {}}
 
 
 @router.post("/people", status_code=201)
 async def create_person(body: PersonIn, request: Request, db: AsyncSession = Depends(get_db), user: User = Depends(get_current_user)):
     await enabled(request, "people")
+    await validate_domain_properties(db, "people", body.properties)
     entity_id = await add_entity(db, user, "person")
     person = Person(id=entity_id, **body.model_dump())
     db.add(person); await db.flush()
@@ -224,6 +232,7 @@ async def update_person(person_id: uuid.UUID, body: PersonIn, request: Request, 
     await enabled(request, "people")
     person = await db.get(Person, person_id)
     if not person: raise HTTPException(404, "Person not found")
+    await validate_domain_properties(db, "people", body.properties)
     for key, value in body.model_dump().items(): setattr(person, key, value)
     return person_data(person)
 
@@ -287,12 +296,13 @@ async def list_places(request: Request, q: str | None = None, lat: float | None 
     return output
 
 
-def place_data(p): return {"id": str(p.id), "name": p.name, "description": p.description, "address": p.address, "latitude": p.latitude, "longitude": p.longitude}
+def place_data(p): return {"id": str(p.id), "name": p.name, "description": p.description, "address": p.address, "latitude": p.latitude, "longitude": p.longitude, "properties": p.properties or {}}
 
 
 @router.post("/places", status_code=201)
 async def create_place(body: PlaceIn, request: Request, db: AsyncSession = Depends(get_db), user: User = Depends(get_current_user)):
     await enabled(request, "places")
+    await validate_domain_properties(db, "places", body.properties)
     if body.latitude is not None and body.longitude is not None: await enabled(request, "places", "maps")
     entity_id = await add_entity(db, user, "place")
     place = Place(id=entity_id, **body.model_dump()); db.add(place); await db.flush()
@@ -306,6 +316,7 @@ async def update_place(place_id: uuid.UUID, body: PlaceIn, request: Request, db:
     await enabled(request, "places")
     place = await db.get(Place, place_id)
     if not place: raise HTTPException(404, "Place not found")
+    await validate_domain_properties(db, "places", body.properties)
     if body.latitude is not None and body.longitude is not None: await enabled(request, "places", "maps")
     for key, value in body.model_dump().items(): setattr(place, key, value)
     await db.flush()
@@ -351,12 +362,13 @@ async def list_events(request: Request, start: datetime | None = None, end: date
     return [event_data(e) for e in (await db.execute(query)).scalars().unique()]
 
 
-def event_data(e): return {"id": str(e.id), "title": e.title, "description": e.description, "starts_at": e.starts_at, "ends_at": e.ends_at, "place_id": str(e.place_id) if e.place_id else None}
+def event_data(e): return {"id": str(e.id), "title": e.title, "description": e.description, "starts_at": e.starts_at, "ends_at": e.ends_at, "place_id": str(e.place_id) if e.place_id else None, "properties": e.properties or {}}
 
 
 @router.post("/events", status_code=201)
 async def create_event(body: EventIn, request: Request, db: AsyncSession = Depends(get_db), user: User = Depends(get_current_user)):
     await enabled(request, "events")
+    await validate_domain_properties(db, "events", body.properties)
     if body.ends_at and body.ends_at <= body.starts_at: raise HTTPException(422, "ends_at must be later than starts_at")
     entity_id = await add_entity(db, user, "event")
     event = Event(id=entity_id, **body.model_dump()); db.add(event); await db.flush(); return event_data(event)
@@ -368,6 +380,7 @@ async def update_event(event_id: uuid.UUID, body: EventIn, request: Request, db:
     if body.ends_at and body.ends_at <= body.starts_at: raise HTTPException(422, "ends_at must be later than starts_at")
     event = await db.get(Event, event_id)
     if not event: raise HTTPException(404, "Event not found")
+    await validate_domain_properties(db, "events", body.properties)
     for key, value in body.model_dump().items(): setattr(event, key, value)
     return event_data(event)
 
@@ -396,7 +409,7 @@ def _validate_properties(definitions, values):
         value = values.get(name)
         if definition.required and value is None: errors.append(f"{name} is required"); continue
         if value is None: continue
-        valid = {"string": isinstance(value, str), "text": isinstance(value, str), "integer": isinstance(value, int) and not isinstance(value, bool), "number": isinstance(value, (int, float)) and not isinstance(value, bool), "boolean": isinstance(value, bool), "date": isinstance(value, str) and _valid_date(value), "enum": value in (definition.enum_values or [])}.get(definition.data_type, True)
+        valid = {"string": isinstance(value, str), "text": isinstance(value, str), "file_path": isinstance(value, str), "integer": isinstance(value, int) and not isinstance(value, bool), "number": isinstance(value, (int, float)) and not isinstance(value, bool), "boolean": isinstance(value, bool), "date": isinstance(value, str) and _valid_date(value), "enum": value in (definition.enum_values or [])}.get(definition.data_type, True)
         if not valid: errors.append(f"{name} must be {definition.data_type}")
     if errors: raise HTTPException(422, {"properties": errors})
 
@@ -407,6 +420,57 @@ def _valid_date(value: str) -> bool:
         return True
     except ValueError:
         return False
+
+
+DOMAIN_ENTITY_TYPES = {"people": "person", "places": "place", "events": "event", "buildings": "building"}
+
+
+async def validate_domain_properties(db: AsyncSession, module: str, values: dict) -> None:
+    entity_type = await db.scalar(select(EntityType).where(EntityType.module == module, EntityType.name == DOMAIN_ENTITY_TYPES[module]))
+    if entity_type is None:
+        if values:
+            raise HTTPException(503, f"Metadata for module '{module}' is not initialized")
+        return
+    definitions = (await db.execute(select(PropertyDefinition).where(PropertyDefinition.entity_type_id == entity_type.id))).scalars().all()
+    _validate_properties(definitions, values)
+
+
+@router.get("/domain-schemas/{module}/fields")
+async def list_domain_fields(module: str, request: Request, db: AsyncSession = Depends(get_db), user: User = Depends(get_current_user)):
+    if module not in DOMAIN_ENTITY_TYPES:
+        raise HTTPException(404, "Module schema not found")
+    await enabled(request, module)
+    # Field definitions are readable to anyone who can read the module.
+    allowed = user.is_system_admin or (await db.scalar(select(RolePermission.id).where(
+        RolePermission.role_id == user.role_id,
+        RolePermission.resource.in_([module, "*"]),
+        RolePermission.action.in_(["read", "*"]),
+    )) is not None if user.role_id else False)
+    if not allowed:
+        raise HTTPException(403, f"Missing permission: {module}.read")
+    entity_type = await db.scalar(select(EntityType).where(EntityType.module == module, EntityType.name == DOMAIN_ENTITY_TYPES[module]))
+    if entity_type is None:
+        return []
+    return await property_data(db, entity_type.id)
+
+
+@router.post("/domain-schemas/{module}/fields", status_code=201)
+async def add_domain_field(module: str, body: KnowledgePropertyCreateIn, request: Request, db: AsyncSession = Depends(get_db), user: User = Depends(get_current_user)):
+    if module not in DOMAIN_ENTITY_TYPES:
+        raise HTTPException(404, "Module schema not found")
+    await require_schema_permission(db, user, f"{module}_field")
+    await enabled(request, module)
+    entity_type = await db.scalar(select(EntityType).where(EntityType.module == module, EntityType.name == DOMAIN_ENTITY_TYPES[module]))
+    if entity_type is None:
+        raise HTTPException(503, f"Metadata for module '{module}' is not initialized")
+    existing = await db.scalar(select(PropertyDefinition.id).where(PropertyDefinition.entity_type_id == entity_type.id, PropertyDefinition.name == body.name))
+    if existing is not None:
+        raise HTTPException(409, "A field with this key already exists")
+    order = await db.scalar(select(func.coalesce(func.max(PropertyDefinition.sort_order), -1) + 1).where(PropertyDefinition.entity_type_id == entity_type.id))
+    field = PropertyDefinition(entity_type_id=entity_type.id, name=body.name, label=body.label, data_type=body.data_type, description=body.description, required=body.required, sort_order=order, enum_values=body.enum_values)
+    db.add(field)
+    await db.flush()
+    return {"name": field.name, "label": field.label, "data_type": field.data_type, "required": field.required, "description": field.description, "order": field.sort_order, "enum_values": field.enum_values, "group_id": None}
 
 
 @router.get("/knowledge/types")
@@ -570,16 +634,34 @@ async def download_file(file_id: uuid.UUID, db: AsyncSession = Depends(get_db), 
     return FileResponse(path, media_type=item.mime_type or "application/octet-stream", filename=item.filename)
 
 
+@router.delete("/entities/{entity_id}/files/{file_id}", status_code=204)
+async def remove_entity_file(entity_id: uuid.UUID, file_id: uuid.UUID, db: AsyncSession = Depends(get_db), _: User = Depends(get_current_user)):
+    association = await db.get(EntityFile, (entity_id, file_id))
+    if association is None:
+        raise HTTPException(404, "Attachment not found")
+    stored = await db.get(StoredFile, file_id)
+    await db.delete(association)
+    await db.flush()
+    remaining = await db.scalar(select(func.count()).select_from(EntityFile).where(EntityFile.file_id == file_id))
+    if not remaining and stored is not None:
+        root = Path(settings.file_storage_path).resolve()
+        path = (root / stored.storage_key).resolve()
+        if root in path.parents:
+            path.unlink(missing_ok=True)
+        await db.delete(stored)
+
+
 @router.get("/buildings")
 async def list_buildings(request: Request, db: AsyncSession = Depends(get_db), _: User = Depends(get_current_user)):
     await enabled(request, "buildings")
     result = await db.execute(select(Building).join(Entity, Entity.id == Building.id).where(Entity.deleted_at.is_(None)).order_by(Building.name))
-    return [{"id": str(item.id), "name": item.name, "address": item.address} for item in result.scalars()]
+    return [{"id": str(item.id), "name": item.name, "address": item.address, "properties": item.properties or {}} for item in result.scalars()]
 
 
 @router.post("/buildings", status_code=201)
 async def create_building(body: BuildingIn, request: Request, db: AsyncSession = Depends(get_db), user: User = Depends(get_current_user)):
     await enabled(request, "buildings", "maps")
+    await validate_domain_properties(db, "buildings", body.properties)
     entity_id = await add_entity(db, user, "building")
     item = Building(id=entity_id, **body.model_dump()); db.add(item); await db.flush()
-    return {"id": str(item.id), "name": item.name, "address": item.address}
+    return {"id": str(item.id), "name": item.name, "address": item.address, "properties": item.properties or {}}

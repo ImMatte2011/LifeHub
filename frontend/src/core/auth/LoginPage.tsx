@@ -2,6 +2,7 @@ import React, { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { ApiError } from '../api'
 import { useAuth } from './AuthContext'
+import BrandMark from '../../components/BrandMark'
 
 export default function LoginPage() {
   const { login } = useAuth()
@@ -34,7 +35,8 @@ export default function LoginPage() {
     <div className="min-h-screen bg-zinc-950 flex items-center justify-center px-4">
       <div className="w-full max-w-sm">
         {/* Logo/wordmark */}
-        <div className="mb-10 text-center">
+        <div className="mb-10 flex flex-col items-center gap-3 text-center">
+          <BrandMark size={62} />
           <span className="text-2xl font-semibold tracking-tight text-zinc-100">
             Life<span className="text-indigo-400">Hub</span>
           </span>

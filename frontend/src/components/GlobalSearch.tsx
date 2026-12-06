@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom'
 import { api } from '../core/api'
 
 type SearchResult = { id: string; module: string; title: string; summary: string; entity_type?: string | null; rank: number }
-const modules = ['people', 'places', 'events', 'knowledge']
+const modules = ['people', 'places', 'events', 'knowledge', 'buildings']
 
 export default function GlobalSearch() {
   const [open, setOpen] = useState(false)
@@ -60,7 +60,7 @@ export default function GlobalSearch() {
   function submit(event: FormEvent<HTMLFormElement>) { event.preventDefault() }
 
   return <>
-    <button type="button" onClick={() => setOpen(true)} className="rounded-lg border border-zinc-800 px-3 py-1.5 text-xs text-zinc-400 hover:border-zinc-600 hover:text-zinc-100" aria-keyshortcuts="Control+K Meta+K">Search <kbd className="ml-2 rounded border border-zinc-700 px-1 py-0.5 text-[10px]">Ctrl K</kbd></button>
+    <button type="button" onClick={() => setOpen(true)} className="rounded-lg border border-zinc-800 px-3 py-2 text-sm text-zinc-300 hover:border-zinc-600 hover:text-zinc-100" aria-keyshortcuts="Control+K Meta+K">Search</button>
     {open && <div className="fixed inset-0 z-50 flex items-start justify-center bg-black/70 px-4 pt-[12vh] backdrop-blur-sm" onMouseDown={(event) => { if (event.target === event.currentTarget) close() }}>
       <section role="dialog" aria-modal="true" aria-label="Global search" className="w-full max-w-2xl overflow-hidden rounded-2xl border border-zinc-700 bg-zinc-950 shadow-2xl">
         <form onSubmit={submit} className="flex flex-col gap-3 border-b border-zinc-800 p-4 sm:flex-row">

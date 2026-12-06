@@ -115,6 +115,19 @@ async def _seed_metadata(db: AsyncSession) -> None:
             exists = (await db.execute(select(PropertyDefinition).where(PropertyDefinition.entity_type_id == entity_type.id, PropertyDefinition.name == prop_name))).scalar_one_or_none()
             if exists is None:
                 db.add(PropertyDefinition(entity_type_id=entity_type.id, name=prop_name, label=prop_label, data_type=data_type, required=required, sort_order=order, enum_values=choices))
+    # Each non-Knowledge module has one stable Meta type that owns its custom fields.
+    for name, module, label in [
+        ("person", "people", "Person"),
+        ("place", "places", "Place"),
+        ("event", "events", "Event"),
+        ("building", "buildings", "Building"),
+    ]:
+        entity_type = await db.scalar(select(EntityType).where(EntityType.name == name))
+        if entity_type is None:
+            db.add(EntityType(name=name, module=module, label=label))
+        else:
+            entity_type.module = module
+            entity_type.label = label
     for name, label, inverse in [("related", "Related to", "Related from"), ("parent", "Parent of", "Child of"), ("works_with", "Works with", "Works with")]:
         if not (await db.execute(select(LinkType).where(LinkType.name == name))).scalar_one_or_none():
             db.add(LinkType(name=name, label=label, inverse_label=inverse))

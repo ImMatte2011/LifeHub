@@ -2,8 +2,8 @@ import { FormEvent, useEffect, useState } from 'react'
 import { api } from '../core/api'
 import { useAuth } from '../core/auth/AuthContext'
 import { Link } from 'react-router-dom'
-import AdminPanel from './AdminPanel'
 import KnowledgeSchemaManager from './KnowledgeSchemaManager'
+import BrandMark from './BrandMark'
 
 interface Module {
   name: string
@@ -54,20 +54,10 @@ export default function Dashboard() {
       {results.length > 0 && <section className="space-y-2" aria-live="polite">{results.map((item) => <Link key={`${item.module}:${item.id}`} to={`/modules/${item.module}`} className="block rounded-xl border border-zinc-800 bg-zinc-900 p-4 hover:border-indigo-700"><span className="text-xs uppercase tracking-wide text-indigo-400">{item.module}</span><h2 className="mt-1 text-sm font-medium text-zinc-100">{item.title}</h2><p className="mt-1 text-sm text-zinc-500">{item.summary}</p></Link>)}</section>}
       {/* Welcome */}
       <div>
-        <h1 className="text-2xl font-semibold text-zinc-100">
-          Welcome back, {user?.display_name || user?.username}
-        </h1>
+        <div className="flex items-center gap-3"><BrandMark size={46} /><div><p className="text-[10px] font-semibold uppercase tracking-[0.18em] text-indigo-400">LifeHub</p><h1 className="mt-0.5 text-2xl font-semibold text-zinc-100">Welcome back, {user?.display_name || user?.username}</h1></div></div>
         <p className="text-zinc-500 mt-1 text-sm">LifeHub is running.</p>
       </div>
 
-      <section className="flex flex-col gap-4 rounded-2xl border border-indigo-900/60 bg-indigo-950/20 p-5 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <h2 className="text-sm font-semibold text-zinc-100">Security and backups</h2>
-          <p className="mt-1 text-sm text-zinc-400">Set up authenticator codes and recovery codes. Admins can choose automatic backup frequency and retention.</p>
-          <p className="mt-2 text-xs text-zinc-500">Two-factor authentication: {user?.mfa_enabled ? 'On' : 'Not set up'} · Automatic backups: database and uploaded files</p>
-        </div>
-        <Link to="/settings" className="inline-flex shrink-0 items-center justify-center rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-500">Open settings</Link>
-      </section>
       {modules.some((mod) => mod.name === 'events') && <Link to="/timeline" className="flex items-center justify-between rounded-xl border border-zinc-800 bg-zinc-900/50 px-5 py-4 hover:border-indigo-800"><div><h2 className="text-sm font-medium text-zinc-100">Event timeline</h2><p className="mt-1 text-xs text-zinc-500">Browse events in chronological order by month.</p></div><span className="text-indigo-400" aria-hidden="true">→</span></Link>}
 
       {/* Active modules */}
@@ -121,40 +111,6 @@ export default function Dashboard() {
 
       {modules.some((mod) => mod.name === 'knowledge') && <KnowledgeSchemaManager />}
 
-      {/* System info (admin only) */}
-      {user?.is_system_admin && (
-        <section>
-          <h2 className="text-xs font-medium text-zinc-500 uppercase tracking-widest mb-4">
-            System
-          </h2>
-          <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-5">
-            <dl className="grid grid-cols-2 sm:grid-cols-3 gap-5 text-sm">
-              <div>
-                <dt className="text-zinc-500 text-xs">Username</dt>
-                <dd className="text-zinc-100 font-mono mt-1">{user.username}</dd>
-              </div>
-              <div>
-                <dt className="text-zinc-500 text-xs">Role</dt>
-                <dd className="text-zinc-100 mt-1">Administrator</dd>
-              </div>
-              <div>
-                <dt className="text-zinc-500 text-xs">API docs</dt>
-                <dd className="mt-1">
-                  <a
-                    href="/api/docs"
-                    target="_blank"
-                    rel="noreferrer"
-                    className="text-indigo-400 hover:text-indigo-300 transition-colors text-xs font-mono"
-                  >
-                    /api/docs ↗
-                  </a>
-                </dd>
-              </div>
-            </dl>
-          </div>
-        </section>
-      )}
-      {user?.is_system_admin && <AdminPanel />}
     </div>
   )
 }
