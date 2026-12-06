@@ -1,6 +1,6 @@
 # LifeHub
 
-LifeHub è una piattaforma personale self-hosted, modulare e basata su PostgreSQL. La configurazione iniziale abilita People, Places, Events, Knowledge e la capability Maps.
+LifeHub è una piattaforma personale self-hosted, modulare e basata su PostgreSQL. La configurazione iniziale abilita People, Places, Events, Knowledge e la capability Maps. Il database usa un'immagine PostGIS multi-architettura per Linux amd64 e ARM64, quindi è adatto anche al Raspberry Pi 4 con sistema operativo a 64 bit.
 
 ## Avvio rapido
 

@@ -2,7 +2,7 @@
 
 ## Installazione su Raspberry Pi
 
-LifeHub supporta Raspberry Pi 4 (64 bit) con Raspberry Pi OS/Debian, Docker Engine e il plugin Docker Compose. Installa Docker seguendo le istruzioni ufficiali per il sistema operativo e assicurati che l'utente possa eseguire Docker. Poi:
+LifeHub supporta Raspberry Pi 4 con Raspberry Pi OS/Debian a 64 bit, Docker Engine e il plugin Docker Compose. L'immagine PostGIS del database è multi-architettura amd64/ARM64; l'immagine ufficiale `postgis/postgis` è solo amd64 e non va usata sul Raspberry. Verifica l'architettura con `uname -m`: deve restituire `aarch64` (o `arm64`). L'immagine separata per i backup usa PostgreSQL ufficiale solo per gli strumenti client (`pg_dump`, `pg_restore`, `psql`). Installa Docker seguendo le istruzioni ufficiali per il sistema operativo e assicurati che l'utente possa eseguire Docker. Poi:
 
 ```bash
 git clone <indirizzo-del-repository> LifeHub
