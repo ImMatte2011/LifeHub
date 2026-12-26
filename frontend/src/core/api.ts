@@ -5,8 +5,50 @@
  * ApiError espone il codice HTTP per distinguere 401 da 403.
  */
 
-const API_BASE = '/api'
+const DEFAULT_API_BASE = '/api'
 const TOKEN_KEY = 'lifehub_token'
+const PROFILES_KEY = 'lifehub_profiles'
+const ACTIVE_PROFILE_KEY = 'lifehub_active_profile'
+
+export type DbProfile = {
+  id: string
+  name: string
+  apiBase: string
+  token: string | null
+}
+
+export function getDbProfiles(): DbProfile[] {
+  try {
+    const raw = localStorage.getItem(PROFILES_KEY)
+    if (raw) {
+      const parsed = JSON.parse(raw) as DbProfile[]
+      if (Array.isArray(parsed) && parsed.length > 0) return parsed
+    }
+  } catch { /* ignore */ }
+  return [{ id: 'default', name: 'Locale (Default)', apiBase: DEFAULT_API_BASE, token: localStorage.getItem(TOKEN_KEY) }]
+}
+
+export function getActiveProfileId(): string {
+  return localStorage.getItem(ACTIVE_PROFILE_KEY) || 'default'
+}
+
+export function getActiveProfile(): DbProfile {
+  const profiles = getDbProfiles()
+  const activeId = getActiveProfileId()
+  return profiles.find((p) => p.id === activeId) || profiles[0]
+}
+
+export function saveDbProfiles(profiles: DbProfile[]): void {
+  localStorage.setItem(PROFILES_KEY, JSON.stringify(profiles))
+}
+
+export function switchDbProfile(id: string): void {
+  localStorage.setItem(ACTIVE_PROFILE_KEY, id)
+  const profile = getDbProfiles().find((p) => p.id === id)
+  if (profile?.token) localStorage.setItem(TOKEN_KEY, profile.token)
+  else localStorage.removeItem(TOKEN_KEY)
+  window.location.reload()
+}
 
 export class ApiError extends Error {
   constructor(
@@ -19,15 +61,23 @@ export class ApiError extends Error {
 }
 
 export function getStoredToken(): string | null {
-  return localStorage.getItem(TOKEN_KEY)
+  return getActiveProfile().token || localStorage.getItem(TOKEN_KEY)
 }
 
 export function setStoredToken(token: string): void {
   localStorage.setItem(TOKEN_KEY, token)
+  const profiles = getDbProfiles()
+  const activeId = getActiveProfileId()
+  const updated = profiles.map((p) => (p.id === activeId ? { ...p, token } : p))
+  saveDbProfiles(updated)
 }
 
 export function clearStoredToken(): void {
   localStorage.removeItem(TOKEN_KEY)
+  const profiles = getDbProfiles()
+  const activeId = getActiveProfileId()
+  const updated = profiles.map((p) => (p.id === activeId ? { ...p, token: null } : p))
+  saveDbProfiles(updated)
 }
 
 async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
@@ -42,7 +92,7 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
     headers['Authorization'] = `Bearer ${token}`
   }
 
-  const response = await fetch(`${API_BASE}${path}`, { ...options, headers })
+  const response = await fetch(`${getActiveProfile().apiBase.replace(/\/$/, '')}${path}`, { ...options, headers })
 
   if (!response.ok) {
     const body = await response.json().catch(() => ({ detail: 'Unknown error' }))
@@ -58,7 +108,7 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
 
 async function download(path: string): Promise<Blob> {
   const token = getStoredToken()
-  const response = await fetch(`${API_BASE}${path}`, { headers: token ? { Authorization: `Bearer ${token}` } : {} })
+  const response = await fetch(`${getActiveProfile().apiBase.replace(/\/$/, '')}${path}`, { headers: token ? { Authorization: `Bearer ${token}` } : {} })
   if (!response.ok) {
     const body = await response.json().catch(() => ({ detail: 'Download failed' }))
     throw new ApiError(response.status, body.detail ?? 'Download failed')

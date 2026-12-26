@@ -15,6 +15,8 @@ from app.extensions.manager import ExtensionManager
 from app.instance.loader import load_instance_config
 from app.modules.registry import build_module_registry
 from app.modules.api import router as modules_router
+from app.modules.ai import router as ai_router
+from app.modules.calendar_widget import router as calendar_widget_router
 from app.modules.search_api import router as search_router
 from app.startup import run_startup
 
@@ -55,6 +57,8 @@ app.add_middleware(
 )
 app.include_router(core_router, prefix="/api")
 app.include_router(modules_router, prefix="/api")
+app.include_router(calendar_widget_router, prefix="/api")
+app.include_router(ai_router, prefix="/api")
 app.include_router(search_router, prefix="/api")
 
 

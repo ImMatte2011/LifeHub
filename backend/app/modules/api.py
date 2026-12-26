@@ -1,4 +1,6 @@
+import re
 import uuid
+from collections import deque
 from datetime import date
 from pathlib import Path
 from datetime import datetime
@@ -13,18 +15,18 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.auth.dependencies import get_current_user
 from app.core.models import Entity, RolePermission, User
 from app.database import get_db
-from app.domain.models import Building, Contact, EntityFile, File as StoredFile, EntityTag, Event, KnowledgeItem, Link, LinkType, Person, Place, PropertyDefinition, EntityType, Relationship, Tag, Visit, Participant
+from app.domain.models import Building, Contact, EntityFile, File as StoredFile, EntityTag, Event, FamilyTree, FamilyTreeMember, KnowledgeItem, Link, LinkType, Person, Place, PropertyDefinition, EntityType, Relationship, Tag, Visit, Participant
 from app.config import settings
 
 async def enforce_module_permission(request: Request, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
     # Schema authoring has its own role permissions rather than sharing the
     # permission to create ordinary Knowledge records.
     type_path = request.url.path == "/api/knowledge/types"
-    field_path = request.url.path.startswith("/api/knowledge/types/") and request.url.path.endswith("/fields")
-    domain_field_path = request.url.path.startswith("/api/domain-schemas/") and request.url.path.endswith("/fields")
-    if domain_field_path and request.method in {"GET", "POST"}:
+    field_path = request.url.path.startswith("/api/knowledge/types/") and "/fields" in request.url.path
+    domain_field_path = request.url.path.startswith("/api/domain-schemas/") and "/fields" in request.url.path
+    if domain_field_path and request.method in {"GET", "POST", "PATCH"}:
         return
-    if request.method == "POST" and (type_path or field_path):
+    if request.method in {"POST", "PATCH"} and (type_path or field_path):
         return
     if request.method == "GET" and type_path and user.is_system_admin:
         return
@@ -38,7 +40,8 @@ async def enforce_module_permission(request: Request, user: User = Depends(get_c
             return
     parts = request.url.path.strip("/").split("/")
     resource = parts[1] if len(parts) > 1 and parts[0] == "api" else "shared"
-    if resource in {"entities", "tags", "links", "files"}: resource = "shared"
+    if resource in {"entities", "tags", "links", "link-types", "files"}: resource = "shared"
+    if resource == "family-trees": resource = "people"
     if resource not in {"people", "places", "events", "knowledge", "buildings", "shared"} or user.is_system_admin:
         return
     action = {"GET": "read", "POST": "create", "PUT": "update", "PATCH": "update", "DELETE": "delete"}.get(request.method, "read")
@@ -72,7 +75,22 @@ class PersonIn(BaseModel):
     last_name: str | None = None
     birthday: datetime | None = None
     notes: str | None = None
+    home_place_id: uuid.UUID | None = None
+    work_place_id: uuid.UUID | None = None
     properties: dict = Field(default_factory=dict)
+
+
+class FamilyTreeIn(BaseModel):
+    name: str = Field(min_length=1, max_length=255)
+    description: str | None = None
+    mode: str = "tree"  # 'tree' | 'relationships' | 'both'
+
+
+class FamilyTreeMemberIn(BaseModel):
+    person_id: uuid.UUID
+    role: str | None = None
+    generation: int = 0
+    parent_person_id: uuid.UUID | None = None
 
 
 class ContactIn(BaseModel):
@@ -94,6 +112,7 @@ class PlaceIn(BaseModel):
     address: str | None = None
     latitude: float | None = Field(default=None, ge=-90, le=90)
     longitude: float | None = Field(default=None, ge=-180, le=180)
+    group_name: str | None = None
     properties: dict = Field(default_factory=dict)
 
     @model_validator(mode="after")
@@ -109,6 +128,9 @@ class EventIn(BaseModel):
     starts_at: datetime
     ends_at: datetime | None = None
     place_id: uuid.UUID | None = None
+    location_text: str | None = None
+    countdown_enabled: bool = False
+    alarm_at: datetime | None = None
     properties: dict = Field(default_factory=dict)
 
 
@@ -132,6 +154,7 @@ class KnowledgePropertyIn(BaseModel):
     required: bool = False
     description: str | None = None
     enum_values: list[str] | None = None
+    validation_regex: str | None = None
 
     @model_validator(mode="after")
     def valid_type_options(self):
@@ -141,6 +164,33 @@ class KnowledgePropertyIn(BaseModel):
             raise ValueError("Enum fields require at least one option")
         if self.data_type != "enum" and self.enum_values:
             raise ValueError("Options are only valid for enum fields")
+        if self.validation_regex:
+            try:
+                re.compile(self.validation_regex)
+            except re.error as exc:
+                raise ValueError(f"Invalid regex: {exc}")
+        return self
+
+
+class PropertyUpdateIn(BaseModel):
+    label: str | None = None
+    data_type: str | None = None
+    required: bool | None = None
+    description: str | None = None
+    enum_values: list[str] | None = None
+    validation_regex: str | None = None
+    dry_run: bool = False
+    force: bool = False
+
+    @model_validator(mode="after")
+    def valid_update_options(self):
+        if self.data_type is not None and self.data_type not in {"string", "text", "file_path", "integer", "number", "boolean", "date", "enum"}:
+            raise ValueError("Unsupported field data type")
+        if self.validation_regex:
+            try:
+                re.compile(self.validation_regex)
+            except re.error as exc:
+                raise ValueError(f"Invalid regex: {exc}")
         return self
 
 
@@ -193,18 +243,75 @@ async def add_entity(db, user, kind):
     return entity.id
 
 
+async def _collect_relatives(db: AsyncSession, root_person_id: uuid.UUID) -> set[uuid.UUID]:
+    visited: set[uuid.UUID] = {root_person_id}
+    queue: deque[uuid.UUID] = deque([root_person_id])
+    all_rels = (await db.execute(select(Relationship))).scalars().all()
+    adj: dict[uuid.UUID, set[uuid.UUID]] = {}
+    for rel in all_rels:
+        adj.setdefault(rel.person_id, set()).add(rel.related_person_id)
+        adj.setdefault(rel.related_person_id, set()).add(rel.person_id)
+    while queue:
+        curr = queue.popleft()
+        for nxt in adj.get(curr, ()):
+            if nxt not in visited:
+                visited.add(nxt)
+                queue.append(nxt)
+    # Also include members sharing any family tree with root_person_id
+    tree_ids = (await db.execute(select(FamilyTreeMember.tree_id).where(FamilyTreeMember.person_id == root_person_id))).scalars().all()
+    if tree_ids:
+        tree_mates = (await db.execute(select(FamilyTreeMember.person_id).where(FamilyTreeMember.tree_id.in_(tree_ids)))).scalars().all()
+        visited.update(tree_mates)
+    visited.discard(root_person_id)
+    return visited
+
+
 @router.get("/people")
-async def list_people(request: Request, q: str | None = None, db: AsyncSession = Depends(get_db), _: User = Depends(get_current_user)):
+async def list_people(
+    request: Request,
+    q: str | None = None,
+    relatives_of: uuid.UUID | None = None,
+    db: AsyncSession = Depends(get_db),
+    _: User = Depends(get_current_user),
+):
     await enabled(request, "people")
     query = select(Person).join(Entity, Entity.id == Person.id).where(Entity.deleted_at.is_(None)).order_by(Person.display_name)
     if q:
         query = query.where(Person.display_name.ilike(f"%{q}%"))
-    return [person_data(p) for p in (await db.execute(query)).scalars()]
+    if relatives_of:
+        rel_ids = await _collect_relatives(db, relatives_of)
+        if not rel_ids:
+            return []
+        query = query.where(Person.id.in_(rel_ids))
+    people = (await db.execute(query)).scalars().all()
+    place_ids = {pid for p in people for pid in (p.home_place_id, p.work_place_id) if pid is not None}
+    places_map: dict[uuid.UUID, Place] = {}
+    if place_ids:
+        places_map = {pl.id: pl for pl in (await db.execute(select(Place).where(Place.id.in_(place_ids)))).scalars().all()}
+    return [person_data(p, places_map) for p in people]
 
 
-def person_data(p):
-    return {"id": str(p.id), "display_name": p.display_name, "first_name": p.first_name, "last_name": p.last_name,
-            "birthday": p.birthday, "notes": p.notes, "properties": p.properties or {}}
+def _place_brief(place: Place | None):
+    if not place:
+        return None
+    return {"id": str(place.id), "name": place.name, "address": place.address}
+
+
+def person_data(p, places_map: dict[uuid.UUID, Place] | None = None):
+    pm = places_map or {}
+    return {
+        "id": str(p.id),
+        "display_name": p.display_name,
+        "first_name": p.first_name,
+        "last_name": p.last_name,
+        "birthday": p.birthday,
+        "notes": p.notes,
+        "home_place_id": str(p.home_place_id) if p.home_place_id else None,
+        "work_place_id": str(p.work_place_id) if p.work_place_id else None,
+        "home_place": _place_brief(pm.get(p.home_place_id)) if p.home_place_id else None,
+        "work_place": _place_brief(pm.get(p.work_place_id)) if p.work_place_id else None,
+        "properties": p.properties or {},
+    }
 
 
 @router.post("/people", status_code=201)
@@ -223,8 +330,25 @@ async def get_person(person_id: uuid.UUID, request: Request, db: AsyncSession = 
     person = await db.get(Person, person_id)
     if not person: raise HTTPException(404, "Person not found")
     contacts = (await db.execute(select(Contact).where(Contact.person_id == person_id))).scalars().all()
-    rels = (await db.execute(select(Relationship).where(Relationship.person_id == person_id))).scalars().all()
-    return {**person_data(person), "contacts": [contact_data(c) for c in contacts], "relationships": [relationship_data(r) for r in rels], **(await shared_for(db, person_id))}
+    rels = (await db.execute(select(Relationship).where((Relationship.person_id == person_id) | (Relationship.related_person_id == person_id)))).scalars().all()
+    places_map: dict[uuid.UUID, Place] = {}
+    for pid in (person.home_place_id, person.work_place_id):
+        if pid:
+            pl = await db.get(Place, pid)
+            if pl:
+                places_map[pid] = pl
+    trees = (await db.execute(
+        select(FamilyTree, FamilyTreeMember)
+        .join(FamilyTreeMember, FamilyTreeMember.tree_id == FamilyTree.id)
+        .where(FamilyTreeMember.person_id == person_id)
+    )).all()
+    return {
+        **person_data(person, places_map),
+        "contacts": [contact_data(c) for c in contacts],
+        "relationships": [relationship_data(r) for r in rels],
+        "family_trees": [{"tree_id": str(t.id), "name": t.name, "mode": t.mode, "role": m.role, "generation": m.generation} for t, m in trees],
+        **(await shared_for(db, person_id)),
+    }
 
 
 @router.put("/people/{person_id}")
@@ -246,7 +370,7 @@ async def delete_person(person_id: uuid.UUID, request: Request, db: AsyncSession
 
 
 def contact_data(c): return {"id": str(c.id), "kind": c.kind, "value": c.value, "label": c.label, "is_primary": c.is_primary}
-def relationship_data(r): return {"id": str(r.id), "related_person_id": str(r.related_person_id), "relationship_type": r.relationship_type, "notes": r.notes}
+def relationship_data(r): return {"id": str(r.id), "person_id": str(r.person_id), "related_person_id": str(r.related_person_id), "relationship_type": r.relationship_type, "notes": r.notes}
 
 
 @router.post("/people/{person_id}/contacts", status_code=201)
@@ -254,6 +378,13 @@ async def add_contact(person_id: uuid.UUID, body: ContactIn, request: Request, d
     await enabled(request, "people")
     if not await db.get(Person, person_id): raise HTTPException(404, "Person not found")
     item = Contact(person_id=person_id, **body.model_dump()); db.add(item); await db.flush(); return contact_data(item)
+
+
+@router.get("/people/{person_id}/relationships")
+async def list_relationships(person_id: uuid.UUID, request: Request, db: AsyncSession = Depends(get_db), _: User = Depends(get_current_user)):
+    await enabled(request, "people")
+    rels = (await db.execute(select(Relationship).where((Relationship.person_id == person_id) | (Relationship.related_person_id == person_id)))).scalars().all()
+    return [relationship_data(r) for r in rels]
 
 
 @router.post("/people/{person_id}/relationships", status_code=201)
@@ -264,8 +395,79 @@ async def add_relationship(person_id: uuid.UUID, body: RelationshipIn, request: 
     item = Relationship(person_id=person_id, **body.model_dump()); db.add(item); await db.flush(); return relationship_data(item)
 
 
+@router.delete("/people/{person_id}/relationships/{rel_id}", status_code=204)
+async def delete_relationship(person_id: uuid.UUID, rel_id: uuid.UUID, request: Request, db: AsyncSession = Depends(get_db), _: User = Depends(get_current_user)):
+    await enabled(request, "people")
+    rel = await db.get(Relationship, rel_id)
+    if not rel or (rel.person_id != person_id and rel.related_person_id != person_id):
+        raise HTTPException(404, "Relationship not found")
+    await db.delete(rel)
+
+
+@router.get("/family-trees")
+async def list_family_trees(request: Request, db: AsyncSession = Depends(get_db), _: User = Depends(get_current_user)):
+    await enabled(request, "people")
+    trees = (await db.execute(select(FamilyTree).order_by(FamilyTree.name))).scalars().all()
+    members = (await db.execute(select(FamilyTreeMember, Person).join(Person, Person.id == FamilyTreeMember.person_id))).all()
+    by_tree: dict[uuid.UUID, list[dict]] = {}
+    for member, person in members:
+        by_tree.setdefault(member.tree_id, []).append({
+            "person_id": str(person.id),
+            "display_name": person.display_name,
+            "role": member.role,
+            "generation": member.generation,
+            "parent_person_id": str(member.parent_person_id) if member.parent_person_id else None,
+        })
+    return [
+        {"id": str(t.id), "name": t.name, "description": t.description, "mode": t.mode, "members": by_tree.get(t.id, [])}
+        for t in trees
+    ]
+
+
+@router.post("/family-trees", status_code=201)
+async def create_family_tree(body: FamilyTreeIn, request: Request, db: AsyncSession = Depends(get_db), _: User = Depends(get_current_user)):
+    await enabled(request, "people")
+    if body.mode not in {"tree", "relationships", "both"}:
+        raise HTTPException(422, "mode must be 'tree', 'relationships', or 'both'")
+    tree = FamilyTree(**body.model_dump())
+    db.add(tree); await db.flush()
+    return {"id": str(tree.id), "name": tree.name, "description": tree.description, "mode": tree.mode, "members": []}
+
+
+@router.delete("/family-trees/{tree_id}", status_code=204)
+async def delete_family_tree(tree_id: uuid.UUID, request: Request, db: AsyncSession = Depends(get_db), _: User = Depends(get_current_user)):
+    await enabled(request, "people")
+    tree = await db.get(FamilyTree, tree_id)
+    if not tree: raise HTTPException(404, "Family tree not found")
+    await db.delete(tree)
+
+
+@router.post("/family-trees/{tree_id}/members", status_code=201)
+async def add_family_tree_member(tree_id: uuid.UUID, body: FamilyTreeMemberIn, request: Request, db: AsyncSession = Depends(get_db), _: User = Depends(get_current_user)):
+    await enabled(request, "people")
+    if not await db.get(FamilyTree, tree_id) or not await db.get(Person, body.person_id):
+        raise HTTPException(404, "Tree or person not found")
+    existing = await db.get(FamilyTreeMember, (tree_id, body.person_id))
+    if existing:
+        existing.role = body.role
+        existing.generation = body.generation
+        existing.parent_person_id = body.parent_person_id
+    else:
+        db.add(FamilyTreeMember(tree_id=tree_id, **body.model_dump()))
+    await db.flush()
+    return {"tree_id": str(tree_id), "person_id": str(body.person_id), "role": body.role, "generation": body.generation, "parent_person_id": str(body.parent_person_id) if body.parent_person_id else None}
+
+
+@router.delete("/family-trees/{tree_id}/members/{person_id}", status_code=204)
+async def remove_family_tree_member(tree_id: uuid.UUID, person_id: uuid.UUID, request: Request, db: AsyncSession = Depends(get_db), _: User = Depends(get_current_user)):
+    await enabled(request, "people")
+    member = await db.get(FamilyTreeMember, (tree_id, person_id))
+    if not member: raise HTTPException(404, "Member not found")
+    await db.delete(member)
+
+
 @router.get("/places")
-async def list_places(request: Request, q: str | None = None, lat: float | None = None, lon: float | None = None, radius_m: float | None = Query(default=None, gt=0), bbox: str | None = None, db: AsyncSession = Depends(get_db), _: User = Depends(get_current_user)):
+async def list_places(request: Request, q: str | None = None, group_name: str | None = None, lat: float | None = None, lon: float | None = None, radius_m: float | None = Query(default=None, gt=0), bbox: str | None = None, db: AsyncSession = Depends(get_db), _: User = Depends(get_current_user)):
     await enabled(request, "places")
     ext = request.app.state.extension_manager
     if any(x is not None for x in (lat, lon, radius_m, bbox)) and not ext.is_available("maps"):
@@ -273,6 +475,7 @@ async def list_places(request: Request, q: str | None = None, lat: float | None 
     if radius_m and (lat is None or lon is None): raise HTTPException(422, "lat and lon are required with radius_m")
     query = select(Place).join(Entity, Entity.id == Place.id).where(Entity.deleted_at.is_(None))
     if q: query = query.where(Place.name.ilike(f"%{q}%"))
+    if group_name: query = query.where(Place.group_name == group_name)
     if bbox:
         try: west, south, east, north = map(float, bbox.split(","))
         except ValueError: raise HTTPException(422, "bbox must be west,south,east,north")
@@ -296,7 +499,7 @@ async def list_places(request: Request, q: str | None = None, lat: float | None 
     return output
 
 
-def place_data(p): return {"id": str(p.id), "name": p.name, "description": p.description, "address": p.address, "latitude": p.latitude, "longitude": p.longitude, "properties": p.properties or {}}
+def place_data(p): return {"id": str(p.id), "name": p.name, "description": p.description, "address": p.address, "latitude": p.latitude, "longitude": p.longitude, "group_name": p.group_name, "properties": p.properties or {}}
 
 
 @router.post("/places", status_code=201)
@@ -359,10 +562,42 @@ async def list_events(request: Request, start: datetime | None = None, end: date
     if person_id: query = query.join(Participant, Participant.event_id == Event.id).where(Participant.person_id == person_id)
     if q: query = query.where(Event.title.ilike(f"%{q.strip()}%"))
     query = query.order_by(Event.starts_at).limit(limit).offset(offset)
-    return [event_data(e) for e in (await db.execute(query)).scalars().unique()]
+    events = (await db.execute(query)).scalars().unique().all()
+    if not events:
+        return []
+    event_ids = [e.id for e in events]
+    place_ids = {e.place_id for e in events if e.place_id is not None}
+    places_map: dict[uuid.UUID, Place] = {}
+    if place_ids:
+        places_map = {pl.id: pl for pl in (await db.execute(select(Place).where(Place.id.in_(place_ids)))).scalars().all()}
+    part_rows = (await db.execute(select(Participant, Person).join(Person, Person.id == Participant.person_id).where(Participant.event_id.in_(event_ids)))).all()
+    part_map: dict[uuid.UUID, list[dict]] = {}
+    for pt, person in part_rows:
+        part_map.setdefault(pt.event_id, []).append({
+            "person_id": str(pt.person_id),
+            "display_name": person.display_name,
+            "role": pt.role,
+            "response": pt.response,
+        })
+    return [event_data(e, places_map.get(e.place_id) if e.place_id else None, part_map.get(e.id, [])) for e in events]
 
 
-def event_data(e): return {"id": str(e.id), "title": e.title, "description": e.description, "starts_at": e.starts_at, "ends_at": e.ends_at, "place_id": str(e.place_id) if e.place_id else None, "properties": e.properties or {}}
+def event_data(e, place: Place | None = None, participants: list[dict] | None = None):
+    return {
+        "id": str(e.id),
+        "title": e.title,
+        "description": e.description,
+        "starts_at": e.starts_at,
+        "ends_at": e.ends_at,
+        "place_id": str(e.place_id) if e.place_id else None,
+        "place_name": place.name if place else None,
+        "place_address": place.address if place else None,
+        "location_text": e.location_text,
+        "countdown_enabled": e.countdown_enabled,
+        "alarm_at": e.alarm_at,
+        "participants": participants or [],
+        "properties": e.properties or {},
+    }
 
 
 @router.post("/events", status_code=201)
@@ -393,11 +628,53 @@ async def delete_event(event_id: uuid.UUID, request: Request, db: AsyncSession =
     entity.deleted_at = datetime.now().astimezone()
 
 
+@router.get("/events/{event_id}/participants")
+async def list_participants(event_id: uuid.UUID, request: Request, db: AsyncSession = Depends(get_db), _: User = Depends(get_current_user)):
+    await enabled(request, "events")
+    rows = (await db.execute(select(Participant, Person).join(Person, Person.id == Participant.person_id).where(Participant.event_id == event_id))).all()
+    return [{"event_id": str(pt.event_id), "person_id": str(pt.person_id), "display_name": p.display_name, "role": pt.role, "response": pt.response} for pt, p in rows]
+
+
 @router.post("/events/{event_id}/participants", status_code=201)
 async def add_participant(event_id: uuid.UUID, person_id: uuid.UUID, role: str | None = None, request: Request = None, db: AsyncSession = Depends(get_db), _: User = Depends(get_current_user)):
     await enabled(request, "events")
     if not await db.get(Event, event_id) or not await db.get(Person, person_id): raise HTTPException(404, "Event or person not found")
-    participant = Participant(event_id=event_id, person_id=person_id, role=role); db.add(participant); await db.flush(); return {"event_id": str(event_id), "person_id": str(person_id), "role": role}
+    existing = await db.get(Participant, (event_id, person_id))
+    if existing:
+        existing.role = role
+    else:
+        db.add(Participant(event_id=event_id, person_id=person_id, role=role))
+    await db.flush()
+    return {"event_id": str(event_id), "person_id": str(person_id), "role": role}
+
+
+@router.delete("/events/{event_id}/participants/{person_id}", status_code=204)
+async def remove_participant(event_id: uuid.UUID, person_id: uuid.UUID, request: Request, db: AsyncSession = Depends(get_db), _: User = Depends(get_current_user)):
+    await enabled(request, "events")
+    pt = await db.get(Participant, (event_id, person_id))
+    if not pt: raise HTTPException(404, "Participant not found")
+    await db.delete(pt)
+
+
+def _validate_single_value(data_type: str, enum_values: list | None, validation_regex: str | None, value) -> str | None:
+    if value is None:
+        return None
+    valid = {
+        "string": isinstance(value, str),
+        "text": isinstance(value, str),
+        "file_path": isinstance(value, str),
+        "integer": isinstance(value, int) and not isinstance(value, bool),
+        "number": isinstance(value, (int, float)) and not isinstance(value, bool),
+        "boolean": isinstance(value, bool),
+        "date": isinstance(value, str) and _valid_date(value),
+        "enum": value in (enum_values or []),
+    }.get(data_type, True)
+    if not valid:
+        return f"must be {data_type}"
+    if validation_regex and value is not None:
+        if not re.search(validation_regex, str(value)):
+            return f"does not match regex {validation_regex}"
+    return None
 
 
 def _validate_properties(definitions, values):
@@ -408,9 +685,9 @@ def _validate_properties(definitions, values):
     for name, definition in known.items():
         value = values.get(name)
         if definition.required and value is None: errors.append(f"{name} is required"); continue
-        if value is None: continue
-        valid = {"string": isinstance(value, str), "text": isinstance(value, str), "file_path": isinstance(value, str), "integer": isinstance(value, int) and not isinstance(value, bool), "number": isinstance(value, (int, float)) and not isinstance(value, bool), "boolean": isinstance(value, bool), "date": isinstance(value, str) and _valid_date(value), "enum": value in (definition.enum_values or [])}.get(definition.data_type, True)
-        if not valid: errors.append(f"{name} must be {definition.data_type}")
+        err = _validate_single_value(definition.data_type, definition.enum_values, getattr(definition, "validation_regex", None), value)
+        if err:
+            errors.append(f"{name} {err}")
     if errors: raise HTTPException(422, {"properties": errors})
 
 
@@ -467,10 +744,75 @@ async def add_domain_field(module: str, body: KnowledgePropertyCreateIn, request
     if existing is not None:
         raise HTTPException(409, "A field with this key already exists")
     order = await db.scalar(select(func.coalesce(func.max(PropertyDefinition.sort_order), -1) + 1).where(PropertyDefinition.entity_type_id == entity_type.id))
-    field = PropertyDefinition(entity_type_id=entity_type.id, name=body.name, label=body.label, data_type=body.data_type, description=body.description, required=body.required, sort_order=order, enum_values=body.enum_values)
+    field = PropertyDefinition(entity_type_id=entity_type.id, name=body.name, label=body.label, data_type=body.data_type, description=body.description, required=body.required, sort_order=order, enum_values=body.enum_values, validation_regex=body.validation_regex)
     db.add(field)
     await db.flush()
-    return {"name": field.name, "label": field.label, "data_type": field.data_type, "required": field.required, "description": field.description, "order": field.sort_order, "enum_values": field.enum_values, "group_id": None}
+    return {"name": field.name, "label": field.label, "data_type": field.data_type, "required": field.required, "description": field.description, "order": field.sort_order, "enum_values": field.enum_values, "validation_regex": field.validation_regex, "group_id": None}
+
+
+async def _check_and_update_field(db: AsyncSession, entity_type: EntityType, field: PropertyDefinition, body: PropertyUpdateIn) -> dict:
+    new_type = body.data_type if body.data_type is not None else field.data_type
+    new_enum = body.enum_values if body.enum_values is not None else field.enum_values
+    new_regex = body.validation_regex if body.validation_regex is not None else field.validation_regex
+    new_required = body.required if body.required is not None else field.required
+
+    if new_type == "enum" and not new_enum:
+        raise HTTPException(422, "Enum fields require at least one option")
+
+    model_map = {"people": (Person, "display_name"), "places": (Place, "name"), "events": (Event, "title"), "buildings": (Building, "name")}
+    invalid_records: list[dict] = []
+    checked_count = 0
+
+    if entity_type.module == "knowledge":
+        rows = (await db.execute(select(KnowledgeItem).join(Entity, Entity.id == KnowledgeItem.id).where(Entity.deleted_at.is_(None), KnowledgeItem.entity_type_id == entity_type.id))).scalars().all()
+        for row in rows:
+            checked_count += 1
+            val = (row.properties or {}).get(field.name)
+            if new_required and val is None:
+                invalid_records.append({"id": str(row.id), "title": row.title, "value": None, "error": "is required"})
+            else:
+                err = _validate_single_value(new_type, new_enum, new_regex, val)
+                if err:
+                    invalid_records.append({"id": str(row.id), "title": row.title, "value": val, "error": err})
+    elif entity_type.module in model_map:
+        model_cls, title_attr = model_map[entity_type.module]
+        rows = (await db.execute(select(model_cls).join(Entity, Entity.id == model_cls.id).where(Entity.deleted_at.is_(None)))).scalars().all()
+        for row in rows:
+            checked_count += 1
+            val = (row.properties or {}).get(field.name)
+            if new_required and val is None:
+                invalid_records.append({"id": str(row.id), "title": getattr(row, title_attr), "value": None, "error": "is required"})
+            else:
+                err = _validate_single_value(new_type, new_enum, new_regex, val)
+                if err:
+                    invalid_records.append({"id": str(row.id), "title": getattr(row, title_attr), "value": val, "error": err})
+
+    if body.dry_run or (invalid_records and not body.force):
+        return {"valid": len(invalid_records) == 0, "checked_count": checked_count, "invalid_records": invalid_records, "updated": False}
+
+    if body.label is not None: field.label = body.label
+    if body.data_type is not None: field.data_type = body.data_type
+    if body.required is not None: field.required = body.required
+    if body.description is not None: field.description = body.description
+    if body.enum_values is not None: field.enum_values = body.enum_values
+    if body.validation_regex is not None: field.validation_regex = body.validation_regex or None
+    await db.flush()
+    return {"valid": len(invalid_records) == 0, "checked_count": checked_count, "invalid_records": invalid_records, "updated": True}
+
+
+@router.patch("/domain-schemas/{module}/fields/{field_name}")
+async def update_domain_field(module: str, field_name: str, body: PropertyUpdateIn, request: Request, db: AsyncSession = Depends(get_db), user: User = Depends(get_current_user)):
+    if module not in DOMAIN_ENTITY_TYPES:
+        raise HTTPException(404, "Module schema not found")
+    await require_schema_permission(db, user, f"{module}_field")
+    await enabled(request, module)
+    entity_type = await db.scalar(select(EntityType).where(EntityType.module == module, EntityType.name == DOMAIN_ENTITY_TYPES[module]))
+    if entity_type is None:
+        raise HTTPException(503, f"Metadata for module '{module}' is not initialized")
+    field = await db.scalar(select(PropertyDefinition).where(PropertyDefinition.entity_type_id == entity_type.id, PropertyDefinition.name == field_name))
+    if field is None:
+        raise HTTPException(404, "Field not found")
+    return await _check_and_update_field(db, entity_type, field, body)
 
 
 @router.get("/knowledge/types")
@@ -491,7 +833,7 @@ async def create_knowledge_type(body: KnowledgeTypeCreateIn, request: Request, d
     db.add(entity_type)
     await db.flush()
     for order, prop in enumerate(body.properties):
-        db.add(PropertyDefinition(entity_type_id=entity_type.id, name=prop.name, label=prop.label, data_type=prop.data_type, description=prop.description, required=prop.required, sort_order=order, enum_values=prop.enum_values))
+        db.add(PropertyDefinition(entity_type_id=entity_type.id, name=prop.name, label=prop.label, data_type=prop.data_type, description=prop.description, required=prop.required, sort_order=order, enum_values=prop.enum_values, validation_regex=prop.validation_regex))
     await db.flush()
     return {"name": entity_type.name, "label": entity_type.label, "properties": [dict(p.model_dump(), order=order, group_id=None) for order, p in enumerate(body.properties)]}
 
@@ -507,15 +849,28 @@ async def add_knowledge_type_field(type_name: str, body: KnowledgePropertyCreate
     if existing is not None:
         raise HTTPException(409, "A field with this key already exists")
     order = await db.scalar(select(func.coalesce(func.max(PropertyDefinition.sort_order), -1) + 1).where(PropertyDefinition.entity_type_id == entity_type.id))
-    field = PropertyDefinition(entity_type_id=entity_type.id, name=body.name, label=body.label, data_type=body.data_type, description=body.description, required=body.required, sort_order=order, enum_values=body.enum_values)
+    field = PropertyDefinition(entity_type_id=entity_type.id, name=body.name, label=body.label, data_type=body.data_type, description=body.description, required=body.required, sort_order=order, enum_values=body.enum_values, validation_regex=body.validation_regex)
     db.add(field)
     await db.flush()
-    return {"name": field.name, "label": field.label, "data_type": field.data_type, "required": field.required, "description": field.description, "order": field.sort_order, "enum_values": field.enum_values, "group_id": None}
+    return {"name": field.name, "label": field.label, "data_type": field.data_type, "required": field.required, "description": field.description, "order": field.sort_order, "enum_values": field.enum_values, "validation_regex": field.validation_regex, "group_id": None}
+
+
+@router.patch("/knowledge/types/{type_name}/fields/{field_name}")
+async def update_knowledge_field(type_name: str, field_name: str, body: PropertyUpdateIn, request: Request, db: AsyncSession = Depends(get_db), user: User = Depends(get_current_user)):
+    await require_schema_permission(db, user, "knowledge_field")
+    await enabled(request, "knowledge")
+    entity_type = await db.scalar(select(EntityType).where(EntityType.name == type_name, EntityType.module == "knowledge"))
+    if entity_type is None:
+        raise HTTPException(404, "Knowledge type not found")
+    field = await db.scalar(select(PropertyDefinition).where(PropertyDefinition.entity_type_id == entity_type.id, PropertyDefinition.name == field_name))
+    if field is None:
+        raise HTTPException(404, "Field not found")
+    return await _check_and_update_field(db, entity_type, field, body)
 
 
 async def property_data(db, type_id):
     defs = (await db.execute(select(PropertyDefinition).where(PropertyDefinition.entity_type_id == type_id).order_by(PropertyDefinition.sort_order))).scalars()
-    return [{"name": d.name, "label": d.label, "data_type": d.data_type, "required": d.required, "description": d.description, "order": d.sort_order, "enum_values": d.enum_values, "group_id": d.group_id} for d in defs]
+    return [{"name": d.name, "label": d.label, "data_type": d.data_type, "required": d.required, "description": d.description, "order": d.sort_order, "enum_values": d.enum_values, "validation_regex": d.validation_regex, "group_id": d.group_id} for d in defs]
 
 
 @router.get("/knowledge")
@@ -582,6 +937,27 @@ async def attach_tag(entity_id: uuid.UUID, tag_id: uuid.UUID, db: AsyncSession =
     if not await db.get(EntityTag, (entity_id, tag_id)): db.add(EntityTag(entity_id=entity_id, tag_id=tag_id))
 
 
+@router.get("/link-types")
+async def list_link_types(db: AsyncSession = Depends(get_db), _: User = Depends(get_current_user)):
+    rows = (await db.execute(select(LinkType).order_by(LinkType.label))).scalars().all()
+    return [{"name": lt.name, "label": lt.label, "inverse_label": lt.inverse_label} for lt in rows]
+
+
+@router.get("/entities/search")
+async def search_entities(q: str = Query(default="", max_length=200), db: AsyncSession = Depends(get_db), _: User = Depends(get_current_user)):
+    needle = f"%{q.strip()}%"
+    results: list[dict] = []
+    for p in (await db.execute(select(Person).join(Entity, Entity.id == Person.id).where(Entity.deleted_at.is_(None), Person.display_name.ilike(needle)).limit(10))).scalars():
+        results.append({"id": str(p.id), "entity_type": "person", "label": p.display_name, "subtitle": "Person"})
+    for pl in (await db.execute(select(Place).join(Entity, Entity.id == Place.id).where(Entity.deleted_at.is_(None), Place.name.ilike(needle)).limit(10))).scalars():
+        results.append({"id": str(pl.id), "entity_type": "place", "label": pl.name, "subtitle": pl.address or "Place"})
+    for ev in (await db.execute(select(Event).join(Entity, Entity.id == Event.id).where(Entity.deleted_at.is_(None), Event.title.ilike(needle)).limit(10))).scalars():
+        results.append({"id": str(ev.id), "entity_type": "event", "label": ev.title, "subtitle": "Event"})
+    for ki, et in (await db.execute(select(KnowledgeItem, EntityType).join(Entity, Entity.id == KnowledgeItem.id).join(EntityType, EntityType.id == KnowledgeItem.entity_type_id).where(Entity.deleted_at.is_(None), KnowledgeItem.title.ilike(needle)).limit(15))).all():
+        results.append({"id": str(ki.id), "entity_type": f"knowledge:{et.name}", "label": ki.title, "subtitle": et.label})
+    return results
+
+
 @router.post("/links", status_code=201)
 async def create_link(body: LinkIn, db: AsyncSession = Depends(get_db), _: User = Depends(get_current_user)):
     source, target = await db.get(Entity, body.source_id), await db.get(Entity, body.target_id)
@@ -589,7 +965,19 @@ async def create_link(body: LinkIn, db: AsyncSession = Depends(get_db), _: User 
     link_type = (await db.execute(select(LinkType).where(LinkType.name == body.type))).scalar_one_or_none()
     if not link_type: raise HTTPException(422, "Unknown link type")
     link = Link(source_id=body.source_id, target_id=body.target_id, link_type_id=link_type.id, notes=body.notes); db.add(link); await db.flush()
-    return {"id": str(link.id), "source_id": str(link.source_id), "target_id": str(link.target_id), "type": body.type}
+    return {"id": str(link.id), "source_id": str(link.source_id), "target_id": str(link.target_id), "type": body.type, "label": link_type.label}
+
+
+@router.delete("/links/{link_id}", status_code=204)
+async def delete_link(link_id: uuid.UUID, db: AsyncSession = Depends(get_db), _: User = Depends(get_current_user)):
+    link = await db.get(Link, link_id)
+    if not link: raise HTTPException(404, "Link not found")
+    await db.delete(link)
+
+
+@router.get("/entities/{entity_id}/links")
+async def get_entity_links(entity_id: uuid.UUID, db: AsyncSession = Depends(get_db), _: User = Depends(get_current_user)):
+    return (await shared_for(db, entity_id))["links"]
 
 
 @router.post("/entities/{entity_id}/files", status_code=201)

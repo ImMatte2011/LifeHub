@@ -36,6 +36,7 @@ class PropertyDefinition(Base):
     required: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     sort_order: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     enum_values: Mapped[list | None] = mapped_column(JSONB)
+    validation_regex: Mapped[str | None] = mapped_column(String(500))
 
 
 class Tag(Base):
@@ -92,6 +93,8 @@ class Person(Base):
     display_name: Mapped[str] = mapped_column(String(255), nullable=False)
     first_name: Mapped[str | None] = mapped_column(String(100)); last_name: Mapped[str | None] = mapped_column(String(100))
     birthday: Mapped[datetime | None] = mapped_column(DateTime(timezone=True)); notes: Mapped[str | None] = mapped_column(Text)
+    home_place_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("places.places.id", ondelete="SET NULL"))
+    work_place_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("places.places.id", ondelete="SET NULL"))
     properties: Mapped[dict] = mapped_column(JSONB, default=dict, nullable=False)
     search_vector = mapped_column(TSVECTOR, __import__("sqlalchemy").Computed("to_tsvector('simple', coalesce(display_name,'') || ' ' || coalesce(notes,''))", persisted=True), nullable=True)
 
@@ -112,12 +115,31 @@ class Relationship(Base):
     relationship_type: Mapped[str] = mapped_column(String(100), nullable=False); notes: Mapped[str | None] = mapped_column(Text)
 
 
+class FamilyTree(Base):
+    __tablename__ = "family_trees"; __table_args__ = {"schema": "people"}
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    name: Mapped[str] = mapped_column(String(255), nullable=False)
+    description: Mapped[str | None] = mapped_column(Text)
+    mode: Mapped[str] = mapped_column(String(30), default="tree", nullable=False)  # 'tree' | 'relationships' | 'both'
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class FamilyTreeMember(Base):
+    __tablename__ = "family_tree_members"; __table_args__ = {"schema": "people"}
+    tree_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("people.family_trees.id", ondelete="CASCADE"), primary_key=True)
+    person_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("people.persons.id", ondelete="CASCADE"), primary_key=True)
+    role: Mapped[str | None] = mapped_column(String(100))
+    generation: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    parent_person_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("people.persons.id", ondelete="SET NULL"))
+
+
 class Place(Base):
     __tablename__ = "places"; __table_args__ = {"schema": "places"}
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("core.entities.id", ondelete="CASCADE"), primary_key=True)
     name: Mapped[str] = mapped_column(String(255), nullable=False); description: Mapped[str | None] = mapped_column(Text)
     address: Mapped[str | None] = mapped_column(Text); latitude: Mapped[float | None] = mapped_column()
     longitude: Mapped[float | None] = mapped_column()
+    group_name: Mapped[str | None] = mapped_column(String(100))
     properties: Mapped[dict] = mapped_column(JSONB, default=dict, nullable=False)
     search_vector = mapped_column(TSVECTOR, __import__("sqlalchemy").Computed("to_tsvector('simple', coalesce(name,'') || ' ' || coalesce(description,''))", persisted=True), nullable=True)
 
@@ -136,6 +158,9 @@ class Event(Base):
     title: Mapped[str] = mapped_column(String(255), nullable=False); description: Mapped[str | None] = mapped_column(Text)
     starts_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False); ends_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     place_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("places.places.id", ondelete="SET NULL"))
+    location_text: Mapped[str | None] = mapped_column(Text)
+    countdown_enabled: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    alarm_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     properties: Mapped[dict] = mapped_column(JSONB, default=dict, nullable=False)
     search_vector = mapped_column(TSVECTOR, __import__("sqlalchemy").Computed("to_tsvector('simple', coalesce(title,'') || ' ' || coalesce(description,''))", persisted=True), nullable=True)
 

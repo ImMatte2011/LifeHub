@@ -4,6 +4,8 @@ import { api } from '../core/api'
 import { useAuth } from '../core/auth/AuthContext'
 import BrandMark from './BrandMark'
 import GlobalSearch from './GlobalSearch'
+import VoiceAssistant from './VoiceAssistant'
+import DbSwitcher from './DbSwitcher'
 
 interface LayoutProps { children: React.ReactNode }
 type ActiveModule = { name: string; display_name: string | null }
@@ -70,6 +72,7 @@ export default function Layout({ children }: LayoutProps) {
           <span className="text-lg font-semibold tracking-tight text-zinc-100">Life<span className="text-indigo-400">Hub</span></span>
         </Link>
         <div className="flex items-center gap-3">
+          <DbSwitcher />
           <GlobalSearch />
           <span className="hidden text-sm text-zinc-400 sm:block">{user?.username}</span>
           <div className="relative" ref={menuRef}>
@@ -81,6 +84,7 @@ export default function Layout({ children }: LayoutProps) {
               <Link role="menuitem" to="/" onClick={() => setMenuOpen(false)} className="menu-link"><span>Home</span><kbd>G H</kbd></Link>
               {modules.map((module) => <Link key={module.name} role="menuitem" to={`/modules/${module.name}`} onClick={() => setMenuOpen(false)} className="menu-link"><span>{module.display_name || (module.name[0].toUpperCase() + module.name.slice(1))}</span><kbd>{module.name === 'people' ? 'G P' : module.name === 'places' ? 'G L' : module.name === 'events' ? 'G E' : module.name === 'knowledge' ? 'G K' : ''}</kbd></Link>)}
               {modules.some((module) => module.name === 'events') && <Link role="menuitem" to="/timeline" onClick={() => setMenuOpen(false)} className="menu-link"><span>Event timeline</span><kbd>G T</kbd></Link>}
+              <a role="menuitem" href="http://localhost:5174" target="_blank" rel="noreferrer" onClick={() => setMenuOpen(false)} className="menu-link"><span>🎧 HeadphOnes (Spotify)</span><span className="text-xs text-zinc-600">↗</span></a>
               <div className="my-3 border-t border-zinc-800" />
               <div className="px-3 pb-2"><p className="text-xs font-semibold uppercase tracking-[0.16em] text-zinc-500">Account & instance</p></div>
               <Link role="menuitem" to="/settings" onClick={() => setMenuOpen(false)} className="menu-link"><span>Settings</span><span className="text-xs text-zinc-600">Account & theme</span></Link>
@@ -96,6 +100,7 @@ export default function Layout({ children }: LayoutProps) {
     </header>
 
     <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-9 sm:px-6 sm:py-10">{children}</main>
+    <VoiceAssistant />
 
     {shortcutsOpen && <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm" onMouseDown={(event) => { if (event.target === event.currentTarget) setShortcutsOpen(false) }}>
       <section role="dialog" aria-modal="true" aria-labelledby="shortcut-title" className="w-full max-w-lg rounded-2xl border border-zinc-700 bg-zinc-950 p-6 shadow-2xl">

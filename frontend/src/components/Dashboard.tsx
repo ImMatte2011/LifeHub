@@ -45,6 +45,21 @@ export default function Dashboard() {
       .finally(() => setLoading(false))
   }, [])
 
+  useEffect(() => {
+    const onVoiceSearch = (e: Event) => {
+      const q = (e as CustomEvent<{ query: string }>).detail?.query?.trim()
+      if (!q || q.length < 2) return
+      setQuery(q)
+      setSearching(true)
+      api.get<{ id: string; module: string; title: string; summary: string }[]>(`/search?q=${encodeURIComponent(q)}`)
+        .then(setResults)
+        .catch(() => setResults([]))
+        .finally(() => setSearching(false))
+    }
+    window.addEventListener('lifehub-voice-search', onVoiceSearch)
+    return () => window.removeEventListener('lifehub-voice-search', onVoiceSearch)
+  }, [])
+
   return (
     <div className="space-y-10">
       <form onSubmit={search} className="flex gap-2" role="search">
