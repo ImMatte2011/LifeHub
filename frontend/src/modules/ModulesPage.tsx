@@ -21,10 +21,17 @@ type FilterRule = { id: number; field: string; operator: 'contains' | 'is' | 'is
 const inputClass = 'w-full rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-2 text-sm text-zinc-100 placeholder-zinc-600 focus:border-indigo-500 focus:outline-none'
 const buttonClass = 'rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-500 disabled:opacity-50'
 
+// <input type="datetime-local"> expects local time, while the API returns UTC.
+function toLocalInput(iso: string) {
+  const date = new Date(iso)
+  return new Date(date.getTime() - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 16)
+}
+
 export default function ModulesPage() {
   const { module = '' } = useParams()
   const [searchParams] = useSearchParams()
   const urlType = searchParams.get('type') || ''
+  const recordId = searchParams.get('record')
   const [rows, setRows] = useState<Row[]>([])
   const [types, setTypes] = useState<KnowledgeType[]>([])
   const [domainFields, setDomainFields] = useState<Definition[]>([])
@@ -59,6 +66,12 @@ export default function ModulesPage() {
   const [editingRow, setEditingRow] = useState<Row | null>(null)
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null)
   const formRef = useRef<HTMLFormElement>(null)
+
+  useEffect(() => {
+    if (!recordId || !rows.some((row) => String(row.id) === recordId)) return
+    setExpandedId(recordId)
+    setTimeout(() => document.querySelector(`[data-record="${CSS.escape(recordId)}"]`)?.scrollIntoView({ block: 'center' }), 50)
+  }, [recordId, rows])
 
   async function refresh(typeFilter = filterType, relFilter = relativesFilter, grpFilter = placeGroupFilter) {
     setLoading(true)
@@ -221,7 +234,7 @@ export default function ModulesPage() {
     try {
       const targetEndpoint = editingRow ? (module === 'people' ? `/people/${editingRow.id}` : module === 'places' ? `/places/${editingRow.id}` : module === 'events' ? `/events/${editingRow.id}` : `/knowledge/${editingRow.id}`) : null
       if (module === 'people') {
-        const payload = { display_name: data.get('display_name'), first_name: data.get('first_name') || null, last_name: data.get('last_name') || null, notes: data.get('notes') || null, home_place_id: data.get('home_place_id') || null, work_place_id: data.get('work_place_id') || null, properties }
+        const payload = { display_name: data.get('display_name'), first_name: data.get('first_name') || null, last_name: data.get('last_name') || null, birthday: data.get('birthday') ? `${data.get('birthday')}T00:00:00Z` : null, notes: data.get('notes') || null, home_place_id: data.get('home_place_id') || null, work_place_id: data.get('work_place_id') || null, properties }
         if (targetEndpoint) await api.put(targetEndpoint, payload); else await api.post('/people', payload)
       }
       if (module === 'places') {
@@ -266,7 +279,8 @@ export default function ModulesPage() {
         const el = form.elements.namedItem(k) as unknown as HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement | null
         if (!el) continue
         if (el instanceof HTMLInputElement && el.type === 'checkbox') el.checked = Boolean(v)
-        else if (el instanceof HTMLInputElement && el.type === 'datetime-local') el.value = new Date(String(v)).toISOString().slice(0, 16)
+        else if (el instanceof HTMLInputElement && el.type === 'datetime-local') el.value = toLocalInput(String(v))
+        else if (el instanceof HTMLInputElement && el.type === 'date') el.value = String(v).slice(0, 10)
         else el.value = String(v)
       }
       const props = (row.properties as Record<string, unknown> | undefined) ?? {}
@@ -426,6 +440,7 @@ export default function ModulesPage() {
           <label className="space-y-1 text-xs text-zinc-400">Display name<input required name="display_name" className={inputClass} /></label>
           <label className="space-y-1 text-xs text-zinc-400">First name<input name="first_name" className={inputClass} /></label>
           <label className="space-y-1 text-xs text-zinc-400">Last name<input name="last_name" className={inputClass} /></label>
+          <label className="space-y-1 text-xs text-zinc-400">Birthday<input name="birthday" type="date" className={inputClass} /></label>
           <label className="space-y-1 text-xs text-zinc-400">Luogo abitazione (Places)<select name="home_place_id" className={inputClass}><option value="">Nessuno…</option>{placesList.map((pl) => <option key={pl.id} value={pl.id}>{pl.name}{pl.address ? ` (${pl.address})` : ''}</option>)}</select></label>
           <label className="space-y-1 text-xs text-zinc-400">Luogo lavoro (Places)<select name="work_place_id" className={inputClass}><option value="">Nessuno…</option>{placesList.map((pl) => <option key={pl.id} value={pl.id}>{pl.name}{pl.address ? ` (${pl.address})` : ''}</option>)}</select></label>
           <label className="space-y-1 text-xs text-zinc-400 sm:col-span-2">Notes<textarea name="notes" className={inputClass} rows={2} /></label>
@@ -460,13 +475,13 @@ export default function ModulesPage() {
       {module === 'places' && <input aria-label="Filter by group" className={`${inputClass} w-auto min-w-36`} value={placeGroupFilter} onChange={(e) => { const v = e.target.value; setPlaceGroupFilter(v); void refresh(filterType, relativesFilter, v) }} placeholder="Filtra gruppo (es. urbex)" />}
       {module === 'events' && <button type="button" onClick={() => { void navigator.clipboard?.writeText(window.location.origin); setMessage('URL base LifeHub copiato per Widget Pixel 11!') }} className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-700 px-3 py-1.5 text-xs text-zinc-300 hover:bg-zinc-900"><DownloadIcon /><span>Copia URL Widget Pixel 11</span></button>}
       {module === 'knowledge' && <select aria-label="Filter by type" className={`${inputClass} w-auto min-w-36`} value={filterType} onChange={(event) => { const value = event.target.value; setFilterType(value); void refresh(value) }}><option value="">All types</option>{types.map((type) => <option key={type.name} value={type.name}>{type.label}</option>)}</select>}<button type="button" className={buttonClass} onClick={() => setFiltersOpen((value) => !value)}>{filtersOpen ? 'Hide filters' : `Filter & sort${filterRules.length ? ` · ${filterRules.length}` : ''}`}</button><span className="text-xs text-zinc-600">{visibleRows.length} / {rows.length}</span></div></div>
-      {filtersOpen && <div className="mb-4 space-y-3 rounded-xl border border-zinc-800 bg-zinc-900/70 p-4"><div className="flex flex-wrap items-end gap-3"><label className="min-w-40 flex-1 space-y-1 text-xs text-zinc-400">Sort by<select className={inputClass} value={sortField} onChange={(event) => setSortField(event.target.value)}>{filterFields.map((field) => <option key={field.key} value={field.key}>{field.label}</option>)}</select></label><label className="space-y-1 text-xs text-zinc-400">Order<select className={inputClass} value={sortDirection} onChange={(event) => setSortDirection(event.target.value as 'asc' | 'desc')}><option value="asc">Ascending</option><option value="desc">Descending</option></select></label><button type="button" className={buttonClass} onClick={() => { setFilterRules((current) => [...current, { id: nextFilterId, field: filterFields[0]?.key ?? 'title', operator: 'contains', value: '' }]); setNextFilterId((value) => value + 1) }}>+ Add condition</button><button type="button" className="text-xs text-zinc-400 hover:text-white" onClick={() => setFilterRules([])}>Clear filters</button></div>{filterRules.map((rule) => <div key={rule.id} className="grid gap-2 sm:grid-cols-[1fr_0.8fr_1fr_auto]"><select aria-label="Filter field" className={inputClass} value={rule.field} onChange={(event) => setFilterRules((current) => current.map((item) => item.id === rule.id ? { ...item, field: event.target.value } : item))}>{filterFields.map((field) => <option key={field.key} value={field.key}>{field.label}</option>)}</select><select aria-label="Filter comparison" className={inputClass} value={rule.operator} onChange={(event) => setFilterRules((current) => current.map((item) => item.id === rule.id ? { ...item, operator: event.target.value as FilterRule['operator'] } : item))}><option value="contains">Contains</option><option value="is">Is</option><option value="is_not">Is not</option><option value="empty">Is empty</option><option value="not_empty">Is not empty</option></select><input aria-label="Filter value" className={inputClass} value={rule.value} disabled={rule.operator === 'empty' || rule.operator === 'not_empty'} onChange={(event) => setFilterRules((current) => current.map((item) => item.id === rule.id ? { ...item, value: event.target.value } : item))} placeholder="Value" /><button type="button" aria-label="Remove condition" className="px-2 text-zinc-500 hover:text-rose-400" onClick={() => setFilterRules((current) => current.filter((item) => item.id !== rule.id))}>×</button></div>)}{filterRules.length > 1 && <p className="text-xs text-zinc-600">All conditions must match.</p>}</div>}
+      {filtersOpen && <div className="mb-4 space-y-3 rounded-xl border border-zinc-800 bg-zinc-900/70 p-4"><div className="flex flex-wrap items-end gap-3"><label className="min-w-40 flex-1 space-y-1 text-xs text-zinc-400">Sort by<select className={inputClass} value={sortField} onChange={(event) => setSortField(event.target.value)}>{filterFields.map((field) => <option key={field.key} value={field.key}>{field.label}</option>)}</select></label><label className="space-y-1 text-xs text-zinc-400">Order<select className={inputClass} value={sortDirection} onChange={(event) => setSortDirection(event.target.value as 'asc' | 'desc')}><option value="asc">Ascending</option><option value="desc">Descending</option></select></label><button type="button" className={buttonClass} onClick={() => { setFilterRules((current) => [...current, { id: nextFilterId, field: filterFields[0]?.key ?? 'title', operator: 'contains', value: '' }]); setNextFilterId((value) => value + 1) }}>+ Add condition</button><button type="button" className="text-xs text-zinc-400 hover:text-zinc-100" onClick={() => setFilterRules([])}>Clear filters</button></div>{filterRules.map((rule) => <div key={rule.id} className="grid gap-2 sm:grid-cols-[1fr_0.8fr_1fr_auto]"><select aria-label="Filter field" className={inputClass} value={rule.field} onChange={(event) => setFilterRules((current) => current.map((item) => item.id === rule.id ? { ...item, field: event.target.value } : item))}>{filterFields.map((field) => <option key={field.key} value={field.key}>{field.label}</option>)}</select><select aria-label="Filter comparison" className={inputClass} value={rule.operator} onChange={(event) => setFilterRules((current) => current.map((item) => item.id === rule.id ? { ...item, operator: event.target.value as FilterRule['operator'] } : item))}><option value="contains">Contains</option><option value="is">Is</option><option value="is_not">Is not</option><option value="empty">Is empty</option><option value="not_empty">Is not empty</option></select><input aria-label="Filter value" className={inputClass} value={rule.value} disabled={rule.operator === 'empty' || rule.operator === 'not_empty'} onChange={(event) => setFilterRules((current) => current.map((item) => item.id === rule.id ? { ...item, value: event.target.value } : item))} placeholder="Value" /><button type="button" aria-label="Remove condition" className="px-2 text-zinc-500 hover:text-rose-400" onClick={() => setFilterRules((current) => current.filter((item) => item.id !== rule.id))}>×</button></div>)}{filterRules.length > 1 && <p className="text-xs text-zinc-600">All conditions must match.</p>}</div>}
       {loading ? <p className="text-sm text-zinc-500">Loading…</p> : visibleRows.length === 0 ? <WorldEmptyState message="Nessun record trovato." actionLabel="+ Aggiungi" onAction={() => setShowAddForm(true)} /> : <div className="grid gap-3 md:grid-cols-2">{visibleRows.map((row) => {
         const rid = String(row.id)
         const isExpanded = expandedId === rid
         const summaryLine = row.starts_at ? new Date(String(row.starts_at)).toLocaleString() : row.address ? String(row.address) : row.entity_type ? (types.find((type) => type.name === String(row.entity_type))?.label ?? String(row.entity_type)) : ''
         return (
-          <article key={rid} className="rounded-xl border border-zinc-800 bg-zinc-900 p-4 transition hover:border-zinc-700">
+          <article key={rid} data-record={rid} className="rounded-xl border border-zinc-800 bg-zinc-900 p-4 transition hover:border-zinc-700">
             <button type="button" onClick={() => setExpandedId(isExpanded ? null : rid)} className="flex w-full items-start justify-between gap-3 text-left">
               <div className="min-w-0">
                 <h3 className="truncate font-medium text-zinc-100">{String(row.title ?? row.display_name ?? row.name ?? 'Record')}</h3>
@@ -489,7 +504,7 @@ export default function ModulesPage() {
                     {confirmDeleteId === rid ? (
                       <>
                         <button type="button" onClick={() => void deleteRecord(rid)} className="rounded-lg bg-rose-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-rose-500">Conferma elimina</button>
-                        <button type="button" onClick={() => setConfirmDeleteId(null)} className="text-xs text-zinc-400 hover:text-white">Annulla</button>
+                        <button type="button" onClick={() => setConfirmDeleteId(null)} className="text-xs text-zinc-400 hover:text-zinc-100">Annulla</button>
                       </>
                     ) : (
                       <button type="button" onClick={() => setConfirmDeleteId(rid)} className="rounded-lg border border-rose-900/60 px-2.5 py-1 text-xs text-rose-400 hover:bg-rose-950/30">Elimina</button>

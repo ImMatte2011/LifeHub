@@ -111,7 +111,8 @@ def _validate_public_url(url: str) -> str:
     for info in infos:
         ip_str = info[4][0]
         ip_obj = ipaddress.ip_address(ip_str)
-        if ip_obj.is_private or ip_obj.is_loopback or ip_obj.is_link_local or ip_obj.is_multicast or ip_obj.is_reserved or ip_obj.is_unspecified:
+        # is_global also rejects 100.64.0.0/10, the range Tailscale uses.
+        if not ip_obj.is_global or ip_obj.is_multicast:
             raise ValueError("Accesso a indirizzi di rete privati o locali bloccato")
     return parsed.geturl()
 

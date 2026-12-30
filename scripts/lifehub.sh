@@ -107,8 +107,15 @@ restore() {
   [[ -n "$dump" && -f "$dump" ]] || { echo "Pass a valid database dump path." >&2; exit 2; }
   echo "This replaces the current database contents. A fresh backup will be made first."
   backup
+  docker compose exec -T db pg_restore --list < "$dump" >/dev/null
   docker compose stop backend
-  docker compose run --rm -T -e RESTORE_FILE=/restore.dump -v "$dump:/restore.dump:ro" backend sh -lc 'pg_restore --list "$RESTORE_FILE" >/dev/null && PGPASSWORD="$POSTGRES_PASSWORD" pg_restore --clean --if-exists --no-owner --username="$POSTGRES_USER" --host=db --dbname="$POSTGRES_DB" "$RESTORE_FILE"'
+  # pg_restore runs inside the db container, so its version always matches the server.
+  # A single transaction leaves the current data untouched if anything fails.
+  if ! docker compose exec -T db sh -c 'pg_restore --clean --if-exists --no-owner --single-transaction -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < "$dump"; then
+    docker compose start backend
+    echo "Restore failed: the database was not changed." >&2
+    exit 1
+  fi
   docker compose start backend
   docker compose up -d
   echo "Database restore completed. Upload files can be restored separately from the matching uploads archive."

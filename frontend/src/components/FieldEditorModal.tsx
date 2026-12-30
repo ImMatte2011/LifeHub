@@ -86,7 +86,7 @@ export default function FieldEditorModal({
       <div className="w-full max-w-lg space-y-4 rounded-2xl border border-zinc-700 bg-zinc-950 p-6 shadow-2xl">
         <div className="flex items-center justify-between">
           <h3 className="text-lg font-semibold text-zinc-100">Modifica campo: {field.label}</h3>
-          <button type="button" onClick={onClose} className="text-zinc-500 hover:text-white">×</button>
+          <button type="button" onClick={onClose} className="text-zinc-500 hover:text-zinc-100">×</button>
         </div>
         <div className="grid gap-3 sm:grid-cols-2">
           <label className="space-y-1 text-xs text-zinc-400">

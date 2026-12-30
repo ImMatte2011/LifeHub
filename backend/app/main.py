@@ -5,7 +5,9 @@ from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse
+from sqlalchemy.exc import DBAPIError
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import settings
@@ -55,6 +57,19 @@ app.add_middleware(
     allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
     allow_headers=["Authorization", "Content-Type"],
 )
+
+@app.exception_handler(DBAPIError)
+async def database_error(_: Request, exc: DBAPIError) -> JSONResponse:
+    """Turn bad-input database errors into 4xx answers instead of a 500."""
+    state = getattr(exc.orig, "sqlstate", None) or getattr(exc.orig, "pgcode", None) or ""
+    if state.startswith("23"):
+        return JSONResponse({"detail": "Il dato è in conflitto con un record esistente"}, status_code=409)
+    if state.startswith("22"):
+        return JSONResponse({"detail": "Valore non valido o troppo lungo"}, status_code=422)
+    logger.error("Database error: %s", exc)
+    return JSONResponse({"detail": "Errore del database"}, status_code=500)
+
+
 app.include_router(core_router, prefix="/api")
 app.include_router(modules_router, prefix="/api")
 app.include_router(calendar_widget_router, prefix="/api")

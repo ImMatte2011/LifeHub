@@ -88,14 +88,14 @@ export default function Layout({ children }: LayoutProps) {
           <span className="text-lg font-semibold tracking-tight text-zinc-100">Life<span className="text-indigo-400">Hub</span></span>
         </Link>
         <div className="flex items-center gap-2.5">
-          <Link to="/account" title="Account" className="hidden sm:inline-flex items-center gap-1.5 rounded-xl border border-zinc-800 bg-zinc-900/70 px-2.5 py-1.5 text-xs text-zinc-300 transition hover:border-indigo-500/70 hover:text-white">
+          <Link to="/account" title="Account" className="hidden sm:inline-flex items-center gap-1.5 rounded-xl border border-zinc-800 bg-zinc-900/70 px-2.5 py-1.5 text-xs text-zinc-300 transition hover:border-indigo-500/70 hover:text-zinc-100">
             <UserIcon className="text-indigo-400" />
             <span>{user?.username}</span>
           </Link>
           <DbSwitcher />
           <GlobalSearch />
           <div className="relative" ref={menuRef}>
-            <button type="button" onClick={() => setMenuOpen((open) => !open)} aria-label={menuOpen ? 'Close navigation menu' : 'Open navigation menu'} aria-expanded={menuOpen} aria-haspopup="menu" className="flex h-10 w-10 items-center justify-center rounded-xl border border-zinc-700 bg-zinc-900/80 text-zinc-300 transition hover:border-indigo-500/70 hover:bg-zinc-800 hover:text-white focus:outline-none focus:ring-2 focus:ring-indigo-400">
+            <button type="button" onClick={() => setMenuOpen((open) => !open)} aria-label={menuOpen ? 'Close navigation menu' : 'Open navigation menu'} aria-expanded={menuOpen} aria-haspopup="menu" className="flex h-10 w-10 items-center justify-center rounded-xl border border-zinc-700 bg-zinc-900/80 text-zinc-300 transition hover:border-indigo-500/70 hover:bg-zinc-800 hover:text-zinc-100 focus:outline-none focus:ring-2 focus:ring-indigo-400">
               <svg width="19" height="19" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" /></svg>
             </button>
             {menuOpen && <nav role="menu" aria-label="Main navigation" className="animate-zoom-in absolute right-0 top-[calc(100%+0.65rem)] z-40 max-h-[80vh] overflow-y-auto w-[min(21rem,calc(100vw-2rem))] rounded-2xl border border-zinc-700/80 bg-zinc-950 p-3 shadow-2xl shadow-black/50">
@@ -105,7 +105,7 @@ export default function Layout({ children }: LayoutProps) {
               {modules.some((module) => module.name === 'events') && <Link role="menuitem" to="/timeline" onClick={() => setMenuOpen(false)} className="menu-link"><span>Event timeline</span><kbd>G T</kbd></Link>}
               <Link role="menuitem" to="/constellation" onClick={() => setMenuOpen(false)} className="menu-link"><span>Costellazione 3D</span><span className="text-xs text-zinc-600">3D</span></Link>
               <div className="my-2 border-t border-zinc-800" />
-              <a role="menuitem" href="http://localhost:5174" target="_blank" rel="noreferrer" onClick={() => setMenuOpen(false)} className="menu-link"><span className="inline-flex items-center gap-2"><HeadphonesIcon className="text-emerald-400" /><span>HeadphOnes (Spotify)</span></span><span className="text-xs text-zinc-600">↗</span></a>
+              <a role="menuitem" href={`${window.location.protocol}//${window.location.hostname}:5174`} target="_blank" rel="noreferrer" onClick={() => setMenuOpen(false)} className="menu-link"><span className="inline-flex items-center gap-2"><HeadphonesIcon className="text-emerald-400" /><span>HeadphOnes (Spotify)</span></span><span className="text-xs text-zinc-600">↗</span></a>
               <div className="my-3 border-t border-zinc-800" />
               <div className="px-3 pb-2"><p className="text-xs font-semibold uppercase tracking-[0.16em] text-zinc-500">Account & instance</p></div>
               <Link role="menuitem" to="/settings" onClick={() => setMenuOpen(false)} className="menu-link"><span>Settings</span><span className="text-xs text-zinc-600">Account & theme</span></Link>
@@ -121,13 +121,13 @@ export default function Layout({ children }: LayoutProps) {
       </div>
     </header>
 
-    <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-9 sm:px-6 sm:py-10">{children}</main>
+    <main className="relative z-10 mx-auto w-full max-w-6xl flex-1 px-4 py-9 sm:px-6 sm:py-10">{children}</main>
     <OnboardingTour />
     <VoiceAssistant />
 
     {shortcutsOpen && <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm" onMouseDown={(event) => { if (event.target === event.currentTarget) setShortcutsOpen(false) }}>
       <section role="dialog" aria-modal="true" aria-labelledby="shortcut-title" className="w-full max-w-lg rounded-2xl border border-zinc-700 bg-zinc-950 p-6 shadow-2xl">
-        <div className="flex items-start justify-between gap-4"><div><p className="text-xs font-semibold uppercase tracking-[0.16em] text-indigo-400">Quick navigation</p><h2 id="shortcut-title" className="mt-2 text-xl font-semibold text-zinc-100">Keyboard shortcuts</h2><p className="mt-1 text-sm text-zinc-500">Use these from anywhere in LifeHub. For a two-key shortcut, press G, release it, then press the second key.</p></div><button type="button" onClick={() => setShortcutsOpen(false)} aria-label="Close shortcuts" className="rounded-lg px-2 py-1 text-zinc-500 hover:bg-zinc-900 hover:text-white">×</button></div>
+        <div className="flex items-start justify-between gap-4"><div><p className="text-xs font-semibold uppercase tracking-[0.16em] text-indigo-400">Quick navigation</p><h2 id="shortcut-title" className="mt-2 text-xl font-semibold text-zinc-100">Keyboard shortcuts</h2><p className="mt-1 text-sm text-zinc-500">Use these from anywhere in LifeHub. For a two-key shortcut, press G, release it, then press the second key.</p></div><button type="button" onClick={() => setShortcutsOpen(false)} aria-label="Close shortcuts" className="rounded-lg px-2 py-1 text-zinc-500 hover:bg-zinc-900 hover:text-zinc-100">×</button></div>
         <dl className="mt-6 space-y-1">{shortcutRows.map(([keys, label]) => <div key={keys} className="flex items-center justify-between gap-4 rounded-lg px-2 py-2.5 even:bg-zinc-900/60"><dt className="text-sm text-zinc-300">{label}</dt><dd><kbd className="rounded-md border border-zinc-700 bg-zinc-900 px-2 py-1 text-xs text-zinc-200">{keys}</kbd></dd></div>)}</dl>
       </section>
     </div>}

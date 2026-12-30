@@ -86,7 +86,7 @@ export default function DbSwitcher({ allowAdd = true }: { allowAdd?: boolean }) 
         type="button"
         onClick={() => setOpen((v) => !v)}
         title="Cambia database / istanza LifeHub"
-        className="hidden sm:flex items-center gap-1.5 rounded-xl border border-zinc-700 bg-zinc-900/80 px-2.5 py-1.5 text-xs text-zinc-300 hover:border-indigo-500/70 hover:text-white"
+        className="hidden sm:flex items-center gap-1.5 rounded-xl border border-zinc-700 bg-zinc-900/80 px-2.5 py-1.5 text-xs text-zinc-300 hover:border-indigo-500/70 hover:text-zinc-100"
       >
         <span><DbIcon className="text-indigo-400" /></span>
         <span className="max-w-28 truncate">{active.name}</span>
@@ -96,7 +96,7 @@ export default function DbSwitcher({ allowAdd = true }: { allowAdd?: boolean }) 
         <div className="animate-zoom-in absolute right-0 top-[calc(100%+0.5rem)] z-50 w-80 rounded-2xl border border-zinc-700 bg-zinc-950 p-4 shadow-2xl shadow-black/60">
           <div className="flex items-center justify-between">
             <p className="text-xs font-semibold uppercase tracking-wider text-indigo-400">Database / Istanze</p>
-            <button type="button" onClick={() => setOpen(false)} className="text-zinc-500 hover:text-white">×</button>
+            <button type="button" onClick={() => setOpen(false)} className="text-zinc-500 hover:text-zinc-100">×</button>
           </div>
           <p className="mt-1 text-xs text-zinc-500">Passa istantaneamente tra diversi server/database LifeHub.</p>
 

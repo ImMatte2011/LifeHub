@@ -33,16 +33,21 @@ class UserUpdate(BaseModel):
     password: str | None = Field(default=None, min_length=12, max_length=128)
 
 
+class PermissionIn(BaseModel):
+    resource: str = Field(min_length=1, max_length=100)
+    action: str = Field(min_length=1, max_length=50)
+
+
 class RoleCreate(BaseModel):
     name: str
     description: str | None = None
-    permissions: list[dict[str, str]] = Field(default_factory=list)
+    permissions: list[PermissionIn] = Field(default_factory=list)
 
 
 class RoleUpdate(BaseModel):
     name: str | None = None
     description: str | None = None
-    permissions: list[dict[str, str]] | None = None
+    permissions: list[PermissionIn] | None = None
 
 
 class DatabaseSchemaCreate(BaseModel):
@@ -194,7 +199,7 @@ async def create_role(body: RoleCreate, request: Request, db: AsyncSession = Dep
         raise HTTPException(409, "Role already exists")
     role = Role(name=body.name, description=body.description)
     db.add(role); await db.flush()
-    for permission in body.permissions:
+    for permission in (p.model_dump() for p in body.permissions):
         db.add(RolePermission(role_id=role.id, resource=permission["resource"], action=permission["action"]))
     await write_audit(db, "admin.role.create", user_id=admin.id, resource_type="role",
                       details={"name": role.name}, ip_address=request.client.host if request.client else None)

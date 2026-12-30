@@ -94,7 +94,7 @@ export default function VoiceAssistant() {
         <div className="animate-zoom-in w-80 rounded-2xl border border-zinc-700 bg-zinc-950 p-4 shadow-2xl shadow-black/60">
           <div className="flex items-center justify-between">
             <p className="text-xs font-semibold uppercase tracking-wider text-indigo-400">Assistente Vocale AI</p>
-            <button type="button" onClick={() => setOpen(false)} className="text-zinc-500 hover:text-white">×</button>
+            <button type="button" onClick={() => setOpen(false)} className="text-zinc-500 hover:text-zinc-100">×</button>
           </div>
           <p className="mt-1 text-xs text-zinc-500">Es: "Apri persone", "Aggiungi persona Marco Rossi", "Cerca bollo"</p>
           <div className="mt-3 flex gap-2">

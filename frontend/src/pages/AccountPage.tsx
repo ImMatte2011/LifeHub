@@ -23,11 +23,10 @@ export default function AccountPage() {
       return
     }
     try {
-      const updated = await api.patch<User>('/core/auth/me', {
+      const updated = await api.patch<User>('/core/auth/account', {
         display_name: displayName || null,
         email: email || null,
-        current_password: form.get('current_password') || null,
-        new_password: newPassword || null,
+        ...(newPassword ? { current_password: form.get('current_password'), new_password: newPassword } : {}),
       })
       updateUser(updated)
       formElement.reset()

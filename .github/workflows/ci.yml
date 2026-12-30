@@ -1,0 +1,33 @@
+name: CI
+on: [push, pull_request]
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    services:
+      db:
+        image: postgis/postgis:16-3.4
+        env: {POSTGRES_USER: lifehub, POSTGRES_PASSWORD: lifehub, POSTGRES_DB: lifehub}
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -U lifehub" --health-interval 5s --health-retries 10
+    env:
+      DATABASE_URL: postgresql+asyncpg://lifehub:lifehub@localhost:5432/lifehub
+      DATABASE_URL_SYNC: postgresql+psycopg2://lifehub:lifehub@localhost:5432/lifehub
+      SECRET_KEY: ci-only-secret-key-not-for-production
+      ADMIN_PASSWORD: TestAdminPassword123
+    defaults: {run: {working-directory: backend}}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: pip install -e . pytest httpx
+      - run: alembic upgrade head
+      - run: python -m pytest -q
+  frontend:
+    runs-on: ubuntu-latest
+    defaults: {run: {working-directory: frontend}}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: {node-version: 22}
+      - run: npm ci
+      - run: npm run build

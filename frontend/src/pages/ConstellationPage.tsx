@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { api } from '../core/api'
 
@@ -21,9 +21,23 @@ export default function ConstellationPage() {
       .finally(() => setLoading(false))
   }, [])
 
-  const visibleNodes = filterModule ? data.nodes.filter((n) => n.module === filterModule) : data.nodes
-  const visibleIds = new Set(visibleNodes.map((n) => n.id))
-  const visibleLinks = data.links.filter((l) => visibleIds.has(l.source) && visibleIds.has(l.target))
+  const { visibleNodes, graphData } = useMemo(() => {
+    const nodes = filterModule ? data.nodes.filter((n) => n.module === filterModule) : data.nodes
+    const ids = new Set(nodes.map((n) => n.id))
+    // The 3D engine rewrites source/target into objects, so it gets its own copies.
+    const links = data.links.filter((l) => ids.has(l.source) && ids.has(l.target)).map((l) => ({ ...l }))
+    return { visibleNodes: nodes, graphData: { nodes, links } }
+  }, [data, filterModule])
+
+  const [size, setSize] = useState({ width: 0, height: 0 })
+  const measure = useCallback((element: HTMLDivElement | null) => {
+    if (!element) return
+    const observer = new ResizeObserver(([entry]) => setSize({ width: entry.contentRect.width, height: entry.contentRect.height }))
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [])
+
+  const open = (node: GraphNode) => navigate(`/modules/${node.module}?record=${node.id}`)
 
   return (
     <div className="space-y-6">
@@ -50,22 +64,24 @@ export default function ConstellationPage() {
       {loading ? (
         <p className="text-sm text-zinc-500">Caricamento costellazione…</p>
       ) : viewMode === '3d' ? (
-        <div className="h-[65vh] overflow-hidden rounded-2xl border border-zinc-800 bg-zinc-950">
+        <div ref={measure} className="h-[65vh] overflow-hidden rounded-2xl border border-zinc-800 bg-zinc-950">
           <Suspense fallback={<p className="p-6 text-sm text-zinc-500">Caricamento motore 3D…</p>}>
             <ForceGraph3D
-              graphData={{ nodes: visibleNodes, links: visibleLinks }}
+              graphData={graphData}
+              width={size.width || undefined}
+              height={size.height || undefined}
               nodeLabel={(node: any) => `${node.label} (${node.module})`}
               nodeColor={(node: any) => node.color || '#818CF8'}
               linkColor={() => 'rgba(34, 211, 238, 0.35)'}
               backgroundColor="#0C0E1A"
-              onNodeClick={(node: any) => navigate(`/modules/${node.module}`)}
+              onNodeClick={(node: any) => open(node)}
             />
           </Suspense>
         </div>
       ) : (
         <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
           {visibleNodes.map((n) => (
-            <button key={n.id} type="button" onClick={() => navigate(`/modules/${n.module}`)} className="flex items-center justify-between rounded-xl border border-zinc-800 bg-zinc-900 p-3 text-left hover:border-indigo-500">
+            <button key={n.id} type="button" onClick={() => open(n)} className="flex items-center justify-between rounded-xl border border-zinc-800 bg-zinc-900 p-3 text-left hover:border-indigo-500">
               <span className="truncate text-sm text-zinc-100">{n.label}</span>
               <span className="ml-2 shrink-0 rounded-full px-2 py-0.5 text-[10px] uppercase" style={{ backgroundColor: `${n.color}22`, color: n.color }}>{n.module}</span>
             </button>

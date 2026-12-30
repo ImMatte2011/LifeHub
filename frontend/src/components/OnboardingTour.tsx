@@ -67,7 +67,7 @@ export default function OnboardingTour() {
           <span className="text-xs font-semibold uppercase tracking-widest text-indigo-400">
             Esplora LifeHub · {step + 1} / 4
           </span>
-          <button type="button" onClick={finish} className="text-xs text-zinc-500 hover:text-white">Salta</button>
+          <button type="button" onClick={finish} className="text-xs text-zinc-500 hover:text-zinc-100">Salta</button>
         </div>
 
         {step === 0 && (
@@ -82,7 +82,7 @@ export default function OnboardingTour() {
                   key={key}
                   type="button"
                   onClick={() => setActiveSchema(key)}
-                  className={`rounded-xl border px-3 py-2 text-xs font-medium transition ${activeSchema === key ? 'border-indigo-500 bg-indigo-950/50 text-indigo-200' : 'border-zinc-800 bg-zinc-900 text-zinc-400 hover:text-white'}`}
+                  className={`rounded-xl border px-3 py-2 text-xs font-medium transition ${activeSchema === key ? 'border-indigo-500 bg-indigo-950/50 text-indigo-200' : 'border-zinc-800 bg-zinc-900 text-zinc-400 hover:text-zinc-100'}`}
                 >
                   {schemaDetails[key].title}
                 </button>

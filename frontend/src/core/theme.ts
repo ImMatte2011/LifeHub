@@ -1,5 +1,6 @@
 import { WORLD_THEMES } from '../themes/worldThemes'
 import { WorldThemeId } from '../themes/types'
+import { buildPalette, luminance, mix, rgb } from './palette'
 
 export type ThemeMode = 'dark' | 'light' | 'custom'
 export type ThemePreference = { mode: ThemeMode; background: string; accent: string; preset?: string; worldTheme?: WorldThemeId }
@@ -12,7 +13,9 @@ export function readTheme(userId: string): ThemePreference {
     const saved = localStorage.getItem(keyFor(userId))
     if (!saved) return defaults
     const value = JSON.parse(saved) as Partial<ThemePreference>
-    return { ...defaults, ...value, preset: value.preset ?? (value.mode === 'light' ? 'paper' : value.mode === 'custom' ? 'custom' : 'costellazione') }
+    // Classic and custom themes have no world: do not fall back to the default one.
+    const worldTheme = value.worldTheme ?? (value.preset && !(value.preset in WORLD_THEMES) ? undefined : value.mode && value.mode !== 'dark' ? undefined : value.preset ? undefined : defaults.worldTheme)
+    return { ...defaults, ...value, worldTheme, preset: value.preset ?? (value.mode === 'light' ? 'paper' : value.mode === 'custom' ? 'custom' : 'costellazione') }
   } catch { return defaults }
 }
 
@@ -25,13 +28,14 @@ export function saveTheme(userId: string, value: ThemePreference) {
 export function applyTheme(value: ThemePreference) {
   const root = document.documentElement
   const world = value.worldTheme ? WORLD_THEMES[value.worldTheme] : undefined
-  root.dataset.theme = world ? world.mode : value.mode
+  const bg = world?.bg ?? value.background
+  const light = luminance(bg) > 0.4
+  const text = world?.text ?? (light ? '#18181B' : '#F4F4F5')
+  const surface = world?.surface ?? mix(bg, '#FFFFFF', light ? 0.7 : 0.08)
+  const action = world?.action ?? value.accent
+  root.dataset.theme = light ? 'light' : 'dark'
   root.dataset.world = world ? world.id : 'custom'
-  root.style.setProperty('--lifehub-background', world ? world.bg : value.background)
-  root.style.setProperty('--lifehub-accent', world ? world.action : value.accent)
-  root.style.setProperty('--lh-bg', world ? world.bg : value.background)
-  root.style.setProperty('--lh-surface', world ? world.surface : '#161A2B')
-  root.style.setProperty('--lh-text', world ? world.text : '#EEF0FA')
-  root.style.setProperty('--lh-action', world ? world.action : value.accent)
-  root.style.setProperty('--lh-accent', world ? world.accent : '#22D3EE')
+  for (const [name, color] of Object.entries(buildPalette(bg, surface, text, action))) {
+    root.style.setProperty(name, rgb(color).join(' '))
+  }
 }
