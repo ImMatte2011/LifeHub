@@ -7,6 +7,10 @@
 @layer base {
   body {
     @apply bg-zinc-950 text-zinc-100 antialiased;
+    font-family: 'Inter', system-ui, -apple-system, sans-serif;
+  }
+  h1, h2, h3 {
+    font-family: 'Bricolage Grotesque', 'Inter', system-ui, sans-serif;
   }
 }
 

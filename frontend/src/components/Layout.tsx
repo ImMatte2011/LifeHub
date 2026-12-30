@@ -7,6 +7,7 @@ import GlobalSearch from './GlobalSearch'
 import VoiceAssistant from './VoiceAssistant'
 import DbSwitcher from './DbSwitcher'
 import OnboardingTour from './OnboardingTour'
+import WorldBackground from '../themes/WorldBackground'
 import { HeadphonesIcon, UserIcon } from './Icons'
 
 interface LayoutProps { children: React.ReactNode }
@@ -78,7 +79,8 @@ export default function Layout({ children }: LayoutProps) {
     return () => window.removeEventListener('pointerdown', onPointerDown)
   }, [])
 
-  return <div className="min-h-screen bg-zinc-950 flex flex-col">
+  return <div className="min-h-screen bg-zinc-950 flex flex-col relative">
+    <WorldBackground />
     <header className="sticky top-0 z-30 border-b border-zinc-800/70 bg-zinc-950/90 backdrop-blur-xl">
       <div className="mx-auto flex h-[68px] max-w-6xl items-center justify-between gap-4 px-4 sm:px-6">
         <Link to="/" className="flex shrink-0 items-center gap-2.5 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-400" aria-label="LifeHub home">
@@ -101,6 +103,7 @@ export default function Layout({ children }: LayoutProps) {
               <Link role="menuitem" to="/" onClick={() => setMenuOpen(false)} className="menu-link"><span>Home</span><kbd>G H</kbd></Link>
               {modules.map((module) => <Link key={module.name} role="menuitem" to={`/modules/${module.name}`} onClick={() => setMenuOpen(false)} className="menu-link"><span>{module.display_name || (module.name[0].toUpperCase() + module.name.slice(1))}</span><kbd>{module.name === 'people' ? 'G P' : module.name === 'places' ? 'G L' : module.name === 'events' ? 'G E' : module.name === 'knowledge' ? 'G K' : ''}</kbd></Link>)}
               {modules.some((module) => module.name === 'events') && <Link role="menuitem" to="/timeline" onClick={() => setMenuOpen(false)} className="menu-link"><span>Event timeline</span><kbd>G T</kbd></Link>}
+              <Link role="menuitem" to="/constellation" onClick={() => setMenuOpen(false)} className="menu-link"><span>Costellazione 3D</span><span className="text-xs text-zinc-600">3D</span></Link>
               <div className="my-2 border-t border-zinc-800" />
               <a role="menuitem" href="http://localhost:5174" target="_blank" rel="noreferrer" onClick={() => setMenuOpen(false)} className="menu-link"><span className="inline-flex items-center gap-2"><HeadphonesIcon className="text-emerald-400" /><span>HeadphOnes (Spotify)</span></span><span className="text-xs text-zinc-600">↗</span></a>
               <div className="my-3 border-t border-zinc-800" />

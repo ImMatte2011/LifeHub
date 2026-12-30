@@ -1168,6 +1168,53 @@ async def get_entity_links(entity_id: uuid.UUID, db: AsyncSession = Depends(get_
     return (await shared_for(db, entity_id))["links"]
 
 
+@router.get("/graph")
+async def get_constellation_graph(db: AsyncSession = Depends(get_db), user: User = Depends(get_current_user)):
+    nodes: list[dict] = []
+    node_ids: set[str] = set()
+    links: list[dict] = []
+
+    if await _can_read_module(db, user, "people"):
+        for p in (await db.execute(select(Person).join(Entity, Entity.id == Person.id).where(Entity.deleted_at.is_(None)).limit(300))).scalars():
+            pid = str(p.id)
+            node_ids.add(pid)
+            nodes.append({"id": pid, "label": p.display_name, "module": "people", "color": "#F59E0B"})
+            if p.home_place_id:
+                links.append({"source": pid, "target": str(p.home_place_id), "label": "lives_at"})
+            if p.work_place_id:
+                links.append({"source": pid, "target": str(p.work_place_id), "label": "works_at"})
+        for r in (await db.execute(select(Relationship))).scalars():
+            links.append({"source": str(r.person_id), "target": str(r.related_person_id), "label": r.relationship_type})
+
+    if await _can_read_module(db, user, "places"):
+        for pl in (await db.execute(select(Place).join(Entity, Entity.id == Place.id).where(Entity.deleted_at.is_(None)).limit(300))).scalars():
+            plid = str(pl.id)
+            node_ids.add(plid)
+            nodes.append({"id": plid, "label": pl.name, "module": "places", "color": "#10B981"})
+
+    if await _can_read_module(db, user, "events"):
+        for ev in (await db.execute(select(Event).join(Entity, Entity.id == Event.id).where(Entity.deleted_at.is_(None)).limit(300))).scalars():
+            evid = str(ev.id)
+            node_ids.add(evid)
+            nodes.append({"id": evid, "label": ev.title, "module": "events", "color": "#FB7185"})
+            if ev.place_id:
+                links.append({"source": evid, "target": str(ev.place_id), "label": "at"})
+        for pt in (await db.execute(select(Participant))).scalars():
+            links.append({"source": str(pt.person_id), "target": str(pt.event_id), "label": pt.role or "participant"})
+
+    if await _can_read_module(db, user, "knowledge"):
+        for ki, et in (await db.execute(select(KnowledgeItem, EntityType).join(Entity, Entity.id == KnowledgeItem.id).join(EntityType, EntityType.id == KnowledgeItem.entity_type_id).where(Entity.deleted_at.is_(None)).limit(300))).all():
+            kid = str(ki.id)
+            node_ids.add(kid)
+            nodes.append({"id": kid, "label": ki.title, "module": "knowledge", "entity_type": et.name, "color": "#A78BFA"})
+
+    for l, lt in (await db.execute(select(Link, LinkType).join(LinkType, LinkType.id == Link.link_type_id))).all():
+        links.append({"source": str(l.source_id), "target": str(l.target_id), "label": lt.label})
+
+    filtered_links = [lk for lk in links if lk["source"] in node_ids and lk["target"] in node_ids]
+    return {"nodes": nodes, "links": filtered_links}
+
+
 @router.post("/entities/{entity_id}/files", status_code=201)
 async def upload_file(entity_id: uuid.UUID, upload: UploadFile = UploadFileField(...), db: AsyncSession = Depends(get_db), _: User = Depends(get_current_user)):
     if not await db.get(Entity, entity_id): raise HTTPException(404, "Entity not found")

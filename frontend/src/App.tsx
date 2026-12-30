@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { lazy, Suspense, useEffect } from 'react'
 import { Navigate, Route, Routes } from 'react-router-dom'
 import Dashboard from './components/Dashboard'
 import Layout from './components/Layout'
@@ -12,6 +12,8 @@ import AuditLogPage from './pages/AuditLogPage'
 import TimelinePage from './modules/TimelinePage'
 import { useAuth } from './core/auth/AuthContext'
 import { applyTheme, readTheme } from './core/theme'
+
+const ConstellationPage = lazy(() => import('./pages/ConstellationPage'))
 
 function AppRoutes() {
   const { user } = useAuth()
@@ -30,6 +32,7 @@ function AppRoutes() {
     <Route path="/administration" element={<ProtectedRoute><Layout><SettingsPage section="administration" /></Layout></ProtectedRoute>} />
     <Route path="/admin/audit" element={<ProtectedRoute><Layout><AuditLogPage /></Layout></ProtectedRoute>} />
     <Route path="/timeline" element={<ProtectedRoute><Layout><TimelinePage /></Layout></ProtectedRoute>} />
+    <Route path="/constellation" element={<ProtectedRoute><Layout><Suspense fallback={<p className="text-sm text-zinc-500">Caricamento 3D…</p>}><ConstellationPage /></Suspense></Layout></ProtectedRoute>} />
     <Route path="/modules/:module" element={<ProtectedRoute><Layout><ModulesPage /></Layout></ProtectedRoute>} />
     <Route path="*" element={<Navigate to="/" replace />} />
   </Routes>

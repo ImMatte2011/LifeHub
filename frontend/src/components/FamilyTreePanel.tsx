@@ -1,5 +1,7 @@
-import { FormEvent, useEffect, useState } from 'react'
+import { FormEvent, lazy, Suspense, useEffect, useState } from 'react'
 import { api } from '../core/api'
+
+const FamilyTreeFlow = lazy(() => import('./FamilyTreeFlow'))
 
 type PersonBrief = { id: string; display_name: string }
 type TreeMember = { person_id: string; display_name: string; role: string | null; generation: number; parent_person_id: string | null }
@@ -24,6 +26,7 @@ export default function FamilyTreePanel({
   const [relA, setRelA] = useState('')
   const [relB, setRelB] = useState('')
   const [relType, setRelType] = useState('genitore')
+  const [graphTreeId, setGraphTreeId] = useState<string | null>(null)
   const [msg, setMsg] = useState('')
 
   async function loadTrees() {
@@ -122,8 +125,18 @@ export default function FamilyTreePanel({
                     <h3 className="font-medium text-zinc-100">{tree.name}</h3>
                     <span className="text-xs text-indigo-400">Modalità: {tree.mode}</span>
                   </div>
-                  <button type="button" onClick={() => void api.delete(`/family-trees/${tree.id}`).then(loadTrees)} className="text-xs text-rose-400 hover:underline">Elimina</button>
+                  <div className="flex items-center gap-3">
+                    <button type="button" onClick={() => setGraphTreeId((cur) => cur === tree.id ? null : tree.id)} className="text-xs text-indigo-400 hover:underline">
+                      {graphTreeId === tree.id ? 'Vista elenco' : 'Grafo 2D'}
+                    </button>
+                    <button type="button" onClick={() => void api.delete(`/family-trees/${tree.id}`).then(loadTrees)} className="text-xs text-rose-400 hover:underline">Elimina</button>
+                  </div>
                 </div>
+                {graphTreeId === tree.id ? (
+                  <Suspense fallback={<p className="text-xs text-zinc-500">Caricamento grafo…</p>}>
+                    <FamilyTreeFlow members={tree.members} />
+                  </Suspense>
+                ) : (
                 <ul className="space-y-1 text-xs text-zinc-300">
                   {tree.members.sort((a, b) => a.generation - b.generation).map((m) => (
                     <li key={m.person_id} className="flex items-center justify-between rounded bg-zinc-900 px-2 py-1">
@@ -132,6 +145,7 @@ export default function FamilyTreePanel({
                     </li>
                   ))}
                 </ul>
+                )}
                 <form onSubmit={(e) => void addMember(tree.id, e)} className="grid gap-2 border-t border-zinc-800 pt-2 sm:grid-cols-2">
                   <select name="person_id" className={input} required>
                     <option value="">Aggiungi persona…</option>
