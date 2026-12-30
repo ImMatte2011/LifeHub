@@ -327,8 +327,9 @@ async def create_person(body: PersonIn, request: Request, db: AsyncSession = Dep
 @router.get("/people/{person_id}")
 async def get_person(person_id: uuid.UUID, request: Request, db: AsyncSession = Depends(get_db), _: User = Depends(get_current_user)):
     await enabled(request, "people")
+    entity = await db.get(Entity, person_id)
     person = await db.get(Person, person_id)
-    if not person: raise HTTPException(404, "Person not found")
+    if not person or not entity or entity.deleted_at is not None: raise HTTPException(404, "Person not found")
     contacts = (await db.execute(select(Contact).where(Contact.person_id == person_id))).scalars().all()
     rels = (await db.execute(select(Relationship).where((Relationship.person_id == person_id) | (Relationship.related_person_id == person_id)))).scalars().all()
     places_map: dict[uuid.UUID, Place] = {}
@@ -549,8 +550,9 @@ async def delete_place(place_id: uuid.UUID, request: Request, db: AsyncSession =
 @router.get("/places/{place_id}")
 async def get_place(place_id: uuid.UUID, request: Request, db: AsyncSession = Depends(get_db), _: User = Depends(get_current_user)):
     await enabled(request, "places")
+    entity = await db.get(Entity, place_id)
     place = await db.get(Place, place_id)
-    if not place: raise HTTPException(404, "Place not found")
+    if not place or not entity or entity.deleted_at is not None: raise HTTPException(404, "Place not found")
     visits = (await db.execute(select(Visit).where(Visit.place_id == place_id).order_by(Visit.visited_at.desc()))).scalars()
     return {**place_data(place), "visits": [{"id": str(v.id), "visited_at": v.visited_at, "notes": v.notes} for v in visits], **(await shared_for(db, place_id))}
 
@@ -1074,11 +1076,28 @@ async def create_tag(body: TagIn, request: Request, db: AsyncSession = Depends(g
     tag = Tag(**body.model_dump()); db.add(tag); await db.flush(); return {"id": str(tag.id), "name": tag.name, "color": tag.color}
 
 
+async def _resolve_entity_labels(db: AsyncSession, ids: set[uuid.UUID]) -> dict[uuid.UUID, str]:
+    if not ids:
+        return {}
+    labels: dict[uuid.UUID, str] = {}
+    for p in (await db.execute(select(Person).where(Person.id.in_(ids)))).scalars():
+        labels[p.id] = p.display_name
+    for pl in (await db.execute(select(Place).where(Place.id.in_(ids)))).scalars():
+        labels[pl.id] = pl.name
+    for ev in (await db.execute(select(Event).where(Event.id.in_(ids)))).scalars():
+        labels[ev.id] = ev.title
+    for ki in (await db.execute(select(KnowledgeItem).where(KnowledgeItem.id.in_(ids)))).scalars():
+        labels[ki.id] = ki.title
+    return labels
+
+
 async def shared_for(db, entity_id):
     tags = (await db.execute(select(Tag).join(EntityTag, EntityTag.tag_id == Tag.id).where(EntityTag.entity_id == entity_id))).scalars()
     links = (await db.execute(select(Link, LinkType).join(LinkType, LinkType.id == Link.link_type_id).where((Link.source_id == entity_id) | (Link.target_id == entity_id)))).all()
+    other_ids = {l.target_id if l.source_id == entity_id else l.source_id for l, _ in links}
+    labels = await _resolve_entity_labels(db, other_ids)
     return {"tags": [{"id": str(t.id), "name": t.name, "color": t.color} for t in tags],
-            "links": [{"id": str(l.id), "source_id": str(l.source_id), "target_id": str(l.target_id), "type": t.name, "label": t.label, "notes": l.notes} for l,t in links]}
+            "links": [{"id": str(l.id), "source_id": str(l.source_id), "target_id": str(l.target_id), "type": t.name, "label": t.label, "other_label": labels.get(l.target_id if l.source_id == entity_id else l.source_id, "Record"), "notes": l.notes} for l,t in links]}
 
 
 @router.post("/entities/{entity_id}/tags/{tag_id}", status_code=204)
@@ -1093,25 +1112,44 @@ async def list_link_types(db: AsyncSession = Depends(get_db), _: User = Depends(
     return [{"name": lt.name, "label": lt.label, "inverse_label": lt.inverse_label} for lt in rows]
 
 
+async def _can_read_module(db: AsyncSession, user: User, resource: str) -> bool:
+    if user.is_system_admin:
+        return True
+    if not user.role_id:
+        return False
+    return (await db.scalar(select(RolePermission.id).where(
+        RolePermission.role_id == user.role_id,
+        RolePermission.resource.in_([resource, "*"]),
+        RolePermission.action.in_(["read", "*"]),
+    ))) is not None
+
+
 @router.get("/entities/search")
-async def search_entities(q: str = Query(default="", max_length=200), db: AsyncSession = Depends(get_db), _: User = Depends(get_current_user)):
+async def search_entities(q: str = Query(default="", max_length=200), db: AsyncSession = Depends(get_db), user: User = Depends(get_current_user)):
     needle = f"%{q.strip()}%"
     results: list[dict] = []
-    for p in (await db.execute(select(Person).join(Entity, Entity.id == Person.id).where(Entity.deleted_at.is_(None), Person.display_name.ilike(needle)).limit(10))).scalars():
-        results.append({"id": str(p.id), "entity_type": "person", "label": p.display_name, "subtitle": "Person"})
-    for pl in (await db.execute(select(Place).join(Entity, Entity.id == Place.id).where(Entity.deleted_at.is_(None), Place.name.ilike(needle)).limit(10))).scalars():
-        results.append({"id": str(pl.id), "entity_type": "place", "label": pl.name, "subtitle": pl.address or "Place"})
-    for ev in (await db.execute(select(Event).join(Entity, Entity.id == Event.id).where(Entity.deleted_at.is_(None), Event.title.ilike(needle)).limit(10))).scalars():
-        results.append({"id": str(ev.id), "entity_type": "event", "label": ev.title, "subtitle": "Event"})
-    for ki, et in (await db.execute(select(KnowledgeItem, EntityType).join(Entity, Entity.id == KnowledgeItem.id).join(EntityType, EntityType.id == KnowledgeItem.entity_type_id).where(Entity.deleted_at.is_(None), KnowledgeItem.title.ilike(needle)).limit(15))).all():
-        results.append({"id": str(ki.id), "entity_type": f"knowledge:{et.name}", "label": ki.title, "subtitle": et.label})
+    if await _can_read_module(db, user, "people"):
+        for p in (await db.execute(select(Person).join(Entity, Entity.id == Person.id).where(Entity.deleted_at.is_(None), Person.display_name.ilike(needle)).limit(10))).scalars():
+            results.append({"id": str(p.id), "entity_type": "person", "label": p.display_name, "subtitle": "Person"})
+    if await _can_read_module(db, user, "places"):
+        for pl in (await db.execute(select(Place).join(Entity, Entity.id == Place.id).where(Entity.deleted_at.is_(None), Place.name.ilike(needle)).limit(10))).scalars():
+            results.append({"id": str(pl.id), "entity_type": "place", "label": pl.name, "subtitle": pl.address or "Place"})
+    if await _can_read_module(db, user, "events"):
+        for ev in (await db.execute(select(Event).join(Entity, Entity.id == Event.id).where(Entity.deleted_at.is_(None), Event.title.ilike(needle)).limit(10))).scalars():
+            results.append({"id": str(ev.id), "entity_type": "event", "label": ev.title, "subtitle": "Event"})
+    if await _can_read_module(db, user, "knowledge"):
+        for ki, et in (await db.execute(select(KnowledgeItem, EntityType).join(Entity, Entity.id == KnowledgeItem.id).join(EntityType, EntityType.id == KnowledgeItem.entity_type_id).where(Entity.deleted_at.is_(None), KnowledgeItem.title.ilike(needle)).limit(15))).all():
+            results.append({"id": str(ki.id), "entity_type": f"knowledge:{et.name}", "label": ki.title, "subtitle": et.label})
     return results
 
 
 @router.post("/links", status_code=201)
 async def create_link(body: LinkIn, db: AsyncSession = Depends(get_db), _: User = Depends(get_current_user)):
+    if body.source_id == body.target_id:
+        raise HTTPException(422, "Cannot link an entity to itself")
     source, target = await db.get(Entity, body.source_id), await db.get(Entity, body.target_id)
-    if not source or not target: raise HTTPException(404, "Entity not found")
+    if not source or not target or source.deleted_at is not None or target.deleted_at is not None:
+        raise HTTPException(404, "Entity not found")
     link_type = (await db.execute(select(LinkType).where(LinkType.name == body.type))).scalar_one_or_none()
     if not link_type: raise HTTPException(422, "Unknown link type")
     link = Link(source_id=body.source_id, target_id=body.target_id, link_type_id=link_type.id, notes=body.notes); db.add(link); await db.flush()

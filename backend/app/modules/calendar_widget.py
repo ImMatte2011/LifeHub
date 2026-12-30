@@ -7,11 +7,25 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.auth.dependencies import get_current_user
-from app.core.models import Entity, User
+from app.core.models import Entity, RolePermission, User
 from app.database import get_db
 from app.domain.models import Event, Place
 
 router = APIRouter(tags=["calendar-widget"])
+
+
+async def _require_events_read(db: AsyncSession, user: User) -> None:
+    if user.is_system_admin:
+        return
+    allowed = await db.scalar(
+        select(RolePermission.id).where(
+            RolePermission.role_id == user.role_id,
+            RolePermission.resource.in_(["events", "*"]),
+            RolePermission.action.in_(["read", "*"]),
+        )
+    ) if user.role_id else None
+    if allowed is None:
+        raise HTTPException(403, "Missing permission: events.read")
 
 
 def _ics_escape(value: str) -> str:
@@ -64,8 +78,9 @@ def _build_ics(events_with_places: list[tuple[Event, Place | None]]) -> str:
 async def event_countdowns(
     include_all: bool = Query(default=False),
     db: AsyncSession = Depends(get_db),
-    _: User = Depends(get_current_user),
+    user: User = Depends(get_current_user),
 ):
+    await _require_events_read(db, user)
     now = datetime.now(timezone.utc)
     stmt = (
         select(Event, Place)
@@ -94,7 +109,8 @@ async def event_countdowns(
 
 
 @router.get("/events/feed.ics")
-async def events_ics_feed(db: AsyncSession = Depends(get_db), _: User = Depends(get_current_user)):
+async def events_ics_feed(db: AsyncSession = Depends(get_db), user: User = Depends(get_current_user)):
+    await _require_events_read(db, user)
     stmt = (
         select(Event, Place)
         .join(Entity, Entity.id == Event.id)
@@ -108,7 +124,8 @@ async def events_ics_feed(db: AsyncSession = Depends(get_db), _: User = Depends(
 
 
 @router.get("/events/{event_id}/ics")
-async def single_event_ics(event_id: uuid.UUID, db: AsyncSession = Depends(get_db), _: User = Depends(get_current_user)):
+async def single_event_ics(event_id: uuid.UUID, db: AsyncSession = Depends(get_db), user: User = Depends(get_current_user)):
+    await _require_events_read(db, user)
     row = (
         await db.execute(
             select(Event, Place)

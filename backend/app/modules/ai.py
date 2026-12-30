@@ -1,8 +1,11 @@
 import asyncio
 import html
+import ipaddress
 import json
 import re
+import socket
 import urllib.error
+import urllib.parse
 import urllib.request
 from typing import Any
 
@@ -94,9 +97,36 @@ class ArticleExtractIn(BaseModel):
     raw_text: str | None = None
 
 
+def _validate_public_url(url: str) -> str:
+    parsed = urllib.parse.urlparse(url.strip())
+    if parsed.scheme not in {"http", "https"} or not parsed.hostname:
+        raise ValueError("Solo URL http:// o https:// sono consentiti")
+    host = parsed.hostname
+    try:
+        infos = socket.getaddrinfo(host, parsed.port or (443 if parsed.scheme == "https" else 80), type=socket.SOCK_STREAM)
+    except socket.gaierror as exc:
+        raise ValueError(f"Host non risolvibile: {host}") from exc
+    if not infos:
+        raise ValueError("Nessun indirizzo IP trovato per l'host")
+    for info in infos:
+        ip_str = info[4][0]
+        ip_obj = ipaddress.ip_address(ip_str)
+        if ip_obj.is_private or ip_obj.is_loopback or ip_obj.is_link_local or ip_obj.is_multicast or ip_obj.is_reserved or ip_obj.is_unspecified:
+            raise ValueError("Accesso a indirizzi di rete privati o locali bloccato")
+    return parsed.geturl()
+
+
+class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        _validate_public_url(newurl)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
 def _fetch_url_sync(url: str) -> tuple[str, str]:
-    req = urllib.request.Request(url, headers={"User-Agent": "LifeHub/0.5"})
-    with urllib.request.urlopen(req, timeout=15) as resp:
+    safe_url = _validate_public_url(url)
+    opener = urllib.request.build_opener(_SafeRedirectHandler())
+    req = urllib.request.Request(safe_url, headers={"User-Agent": "LifeHub/0.5"})
+    with opener.open(req, timeout=15) as resp:
         raw = resp.read(512_000).decode("utf-8", errors="ignore")
     title_match = re.search(r"<title[^>]*>(.*?)</title>", raw, re.IGNORECASE | re.DOTALL)
     title = html.unescape(re.sub(r"\s+", " ", title_match.group(1)).strip()) if title_match else ""
