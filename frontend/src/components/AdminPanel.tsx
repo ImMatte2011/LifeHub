@@ -62,10 +62,11 @@ export default function AdminPanel() {
 
   async function addUser(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    const form = new FormData(event.currentTarget)
+    const formEl = event.currentTarget
+    const form = new FormData(formEl)
     try {
       await api.post('/core/admin/users', { username: form.get('username'), password: form.get('password'), email: form.get('email') || null, display_name: form.get('display_name') || null, role_id: form.get('role_id') ? Number(form.get('role_id')) : null })
-      event.currentTarget.reset(); setMessage('User created'); await load()
+      formEl.reset(); setMessage('User created'); await load()
     } catch (error) { setMessage(error instanceof Error ? error.message : 'Could not create user') }
   }
 
@@ -76,9 +77,10 @@ export default function AdminPanel() {
 
   async function addRole(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    const form = new FormData(event.currentTarget)
+    const formEl = event.currentTarget
+    const form = new FormData(formEl)
     const permissions = readPermissions(form)
-    try { await api.post('/core/admin/roles', { name: form.get('name'), description: form.get('description') || null, permissions }); event.currentTarget.reset(); setMessage('Role created with selected permissions'); await load() }
+    try { await api.post('/core/admin/roles', { name: form.get('name'), description: form.get('description') || null, permissions }); formEl.reset(); setMessage('Role created with selected permissions'); await load() }
     catch (error) { setMessage(error instanceof Error ? error.message : 'Could not create role') }
   }
 

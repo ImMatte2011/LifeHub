@@ -55,6 +55,8 @@ export default function ModulesPage() {
   const [saving, setSaving] = useState(false)
   const [showAddForm, setShowAddForm] = useState(false)
   const [expandedId, setExpandedId] = useState<string | null>(null)
+  const [editingRow, setEditingRow] = useState<Row | null>(null)
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null)
   const formRef = useRef<HTMLFormElement>(null)
 
   async function refresh(typeFilter = filterType, relFilter = relativesFilter, grpFilter = placeGroupFilter) {
@@ -216,23 +218,72 @@ export default function ModulesPage() {
       return [property.name, property.data_type === 'integer' ? Number.parseInt(value, 10) : property.data_type === 'number' ? Number(value) : property.data_type === 'boolean' ? value === 'true' : value]
     }).filter(([, value]) => value !== null))
     try {
-      if (module === 'people') await api.post('/people', { display_name: data.get('display_name'), first_name: data.get('first_name') || null, last_name: data.get('last_name') || null, notes: data.get('notes') || null, home_place_id: data.get('home_place_id') || null, work_place_id: data.get('work_place_id') || null, properties })
-      if (module === 'places') await api.post('/places', { name: data.get('name'), description: data.get('description') || null, address: data.get('address') || null, group_name: String(data.get('group_name') || '').trim() || null, latitude: latitude ? Number(latitude) : null, longitude: longitude ? Number(longitude) : null, properties })
-      if (module === 'events') await api.post('/events', { title: data.get('title'), description: data.get('description') || null, starts_at: new Date(String(data.get('starts_at'))).toISOString(), ends_at: data.get('ends_at') ? new Date(String(data.get('ends_at'))).toISOString() : null, place_id: data.get('place_id') || null, location_text: data.get('location_text') || null, countdown_enabled: data.get('countdown_enabled') === 'on', alarm_at: data.get('alarm_at') ? new Date(String(data.get('alarm_at'))).toISOString() : null, properties })
+      const targetEndpoint = editingRow ? (module === 'people' ? `/people/${editingRow.id}` : module === 'places' ? `/places/${editingRow.id}` : module === 'events' ? `/events/${editingRow.id}` : `/knowledge/${editingRow.id}`) : null
+      if (module === 'people') {
+        const payload = { display_name: data.get('display_name'), first_name: data.get('first_name') || null, last_name: data.get('last_name') || null, notes: data.get('notes') || null, home_place_id: data.get('home_place_id') || null, work_place_id: data.get('work_place_id') || null, properties }
+        if (targetEndpoint) await api.put(targetEndpoint, payload); else await api.post('/people', payload)
+      }
+      if (module === 'places') {
+        const payload = { name: data.get('name'), description: data.get('description') || null, address: data.get('address') || null, group_name: String(data.get('group_name') || '').trim() || null, latitude: latitude ? Number(latitude) : null, longitude: longitude ? Number(longitude) : null, properties }
+        if (targetEndpoint) await api.put(targetEndpoint, payload); else await api.post('/places', payload)
+      }
+      if (module === 'events') {
+        const payload = { title: data.get('title'), description: data.get('description') || null, starts_at: new Date(String(data.get('starts_at'))).toISOString(), ends_at: data.get('ends_at') ? new Date(String(data.get('ends_at'))).toISOString() : null, place_id: data.get('place_id') || null, location_text: data.get('location_text') || null, countdown_enabled: data.get('countdown_enabled') === 'on', alarm_at: data.get('alarm_at') ? new Date(String(data.get('alarm_at'))).toISOString() : null, properties }
+        if (targetEndpoint) await api.put(targetEndpoint, payload); else await api.post('/events', payload)
+      }
       if (module === 'buildings') await api.post('/buildings', { name: data.get('name'), address: data.get('address') || null, properties })
       if (module === 'knowledge') {
-        await api.post('/knowledge', { entity_type: selectedType, title: data.get('title'), description: data.get('description') || null, notes: data.get('notes') || null, properties })
+        const payload = { entity_type: selectedType, title: data.get('title'), description: data.get('description') || null, notes: data.get('notes') || null, properties }
+        if (targetEndpoint) await api.put(targetEndpoint, payload); else await api.post('/knowledge', payload)
       }
       formRef.current?.reset()
       if (module === 'places') {
         setLatitude('')
         setLongitude('')
       }
+      setEditingRow(null)
       setShowAddForm(false)
       setMessage('Saved')
       await refresh()
     } catch (error) { setMessage(error instanceof Error ? error.message : 'Could not save') }
     finally { setSaving(false) }
+  }
+
+  function startEdit(row: Row) {
+    setEditingRow(row)
+    setShowAddForm(true)
+    if (module === 'knowledge' && row.entity_type) setSelectedType(String(row.entity_type))
+    if (module === 'places') {
+      setLatitude(row.latitude !== null && row.latitude !== undefined ? String(row.latitude) : '')
+      setLongitude(row.longitude !== null && row.longitude !== undefined ? String(row.longitude) : '')
+    }
+    setTimeout(() => {
+      const form = formRef.current
+      if (!form) return
+      for (const [k, v] of Object.entries(row)) {
+        if (k === 'properties' || v === null || v === undefined) continue
+        const el = form.elements.namedItem(k) as unknown as HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement | null
+        if (!el) continue
+        if (el instanceof HTMLInputElement && el.type === 'checkbox') el.checked = Boolean(v)
+        else if (el instanceof HTMLInputElement && el.type === 'datetime-local') el.value = new Date(String(v)).toISOString().slice(0, 16)
+        else el.value = String(v)
+      }
+      const props = (row.properties as Record<string, unknown> | undefined) ?? {}
+      for (const [pk, pv] of Object.entries(props)) {
+        const el = form.elements.namedItem(`property:${pk}`) as unknown as HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement | null
+        if (el && pv !== null && pv !== undefined) el.value = String(pv)
+      }
+      form.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    }, 60)
+  }
+
+  async function deleteRecord(rid: string) {
+    const endpoint = module === 'people' ? `/people/${rid}` : module === 'places' ? `/places/${rid}` : module === 'events' ? `/events/${rid}` : `/knowledge/${rid}`
+    await api.delete(endpoint)
+    setConfirmDeleteId(null)
+    setExpandedId(null)
+    setMessage('Record deleted')
+    await refresh()
   }
 
   const title = module.charAt(0).toUpperCase() + module.slice(1)
@@ -363,7 +414,7 @@ export default function ModulesPage() {
               {aiLoading === 'article' ? 'Analisi in corso…' : 'Auto-compila & Riassumi da URL'}
             </button>
           )}
-          <button type="button" className={buttonClass} onClick={() => setShowAddForm((v) => !v)}>
+          <button type="button" className={buttonClass} onClick={() => { if (showAddForm) setEditingRow(null); setShowAddForm((v) => !v) }}>
             {showAddForm ? 'Chiudi' : `+ Aggiungi ${module === 'knowledge' ? (types.find((t) => t.name === selectedType)?.label ?? 'elemento') : module}`}
           </button>
         </div>
@@ -406,7 +457,7 @@ export default function ModulesPage() {
 
     <section><div className="mb-4 flex flex-wrap items-center justify-between gap-3"><h2 className="text-xs font-medium uppercase tracking-widest text-zinc-500">Records</h2><div className="flex flex-wrap items-center gap-3">
       {module === 'places' && <input aria-label="Filter by group" className={`${inputClass} w-auto min-w-36`} value={placeGroupFilter} onChange={(e) => { const v = e.target.value; setPlaceGroupFilter(v); void refresh(filterType, relativesFilter, v) }} placeholder="Filtra gruppo (es. urbex)" />}
-      {module === 'events' && <button type="button" onClick={() => { void navigator.clipboard?.writeText(`${window.location.origin}/api/events/countdowns`); setMessage('URL Widget Pixel 11 copiato!') }} className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-700 px-3 py-1.5 text-xs text-zinc-300 hover:bg-zinc-900"><DownloadIcon /><span>Copia URL Widget Pixel 11</span></button>}
+      {module === 'events' && <button type="button" onClick={() => { void navigator.clipboard?.writeText(window.location.origin); setMessage('URL base LifeHub copiato per Widget Pixel 11!') }} className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-700 px-3 py-1.5 text-xs text-zinc-300 hover:bg-zinc-900"><DownloadIcon /><span>Copia URL Widget Pixel 11</span></button>}
       {module === 'knowledge' && <select aria-label="Filter by type" className={`${inputClass} w-auto min-w-36`} value={filterType} onChange={(event) => { const value = event.target.value; setFilterType(value); void refresh(value) }}><option value="">All types</option>{types.map((type) => <option key={type.name} value={type.name}>{type.label}</option>)}</select>}<button type="button" className={buttonClass} onClick={() => setFiltersOpen((value) => !value)}>{filtersOpen ? 'Hide filters' : `Filter & sort${filterRules.length ? ` · ${filterRules.length}` : ''}`}</button><span className="text-xs text-zinc-600">{visibleRows.length} / {rows.length}</span></div></div>
       {filtersOpen && <div className="mb-4 space-y-3 rounded-xl border border-zinc-800 bg-zinc-900/70 p-4"><div className="flex flex-wrap items-end gap-3"><label className="min-w-40 flex-1 space-y-1 text-xs text-zinc-400">Sort by<select className={inputClass} value={sortField} onChange={(event) => setSortField(event.target.value)}>{filterFields.map((field) => <option key={field.key} value={field.key}>{field.label}</option>)}</select></label><label className="space-y-1 text-xs text-zinc-400">Order<select className={inputClass} value={sortDirection} onChange={(event) => setSortDirection(event.target.value as 'asc' | 'desc')}><option value="asc">Ascending</option><option value="desc">Descending</option></select></label><button type="button" className={buttonClass} onClick={() => { setFilterRules((current) => [...current, { id: nextFilterId, field: filterFields[0]?.key ?? 'title', operator: 'contains', value: '' }]); setNextFilterId((value) => value + 1) }}>+ Add condition</button><button type="button" className="text-xs text-zinc-400 hover:text-white" onClick={() => setFilterRules([])}>Clear filters</button></div>{filterRules.map((rule) => <div key={rule.id} className="grid gap-2 sm:grid-cols-[1fr_0.8fr_1fr_auto]"><select aria-label="Filter field" className={inputClass} value={rule.field} onChange={(event) => setFilterRules((current) => current.map((item) => item.id === rule.id ? { ...item, field: event.target.value } : item))}>{filterFields.map((field) => <option key={field.key} value={field.key}>{field.label}</option>)}</select><select aria-label="Filter comparison" className={inputClass} value={rule.operator} onChange={(event) => setFilterRules((current) => current.map((item) => item.id === rule.id ? { ...item, operator: event.target.value as FilterRule['operator'] } : item))}><option value="contains">Contains</option><option value="is">Is</option><option value="is_not">Is not</option><option value="empty">Is empty</option><option value="not_empty">Is not empty</option></select><input aria-label="Filter value" className={inputClass} value={rule.value} disabled={rule.operator === 'empty' || rule.operator === 'not_empty'} onChange={(event) => setFilterRules((current) => current.map((item) => item.id === rule.id ? { ...item, value: event.target.value } : item))} placeholder="Value" /><button type="button" aria-label="Remove condition" className="px-2 text-zinc-500 hover:text-rose-400" onClick={() => setFilterRules((current) => current.filter((item) => item.id !== rule.id))}>×</button></div>)}{filterRules.length > 1 && <p className="text-xs text-zinc-600">All conditions must match.</p>}</div>}
       {loading ? <p className="text-sm text-zinc-500">Loading…</p> : visibleRows.length === 0 ? <div className="rounded-xl border border-dashed border-zinc-800 p-8 text-center text-sm text-zinc-500">No records match these filters.</div> : <div className="grid gap-3 md:grid-cols-2">{visibleRows.map((row) => {
@@ -431,6 +482,19 @@ export default function ModulesPage() {
                 {Boolean(row.work_place) && <p className="mt-1 flex items-center gap-1.5 text-xs text-zinc-400"><BriefcaseIcon /><span>Lavoro: {(row.work_place as { name: string }).name}</span></p>}
                 {Object.entries((row.properties as Record<string, unknown> | undefined) ?? {}).map(([key, value]) => <p key={key} className="mt-1 text-xs text-zinc-500">{(module === 'knowledge' ? types.flatMap((type) => type.properties) : domainFields).find((field) => field.name === key)?.label ?? key}: {String(value)}</p>)}
                 <TranslateButton row={row} />
+                {module !== 'buildings' && (
+                  <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-zinc-800/60 pt-2">
+                    <button type="button" onClick={() => startEdit(row)} className="rounded-lg border border-zinc-700 px-2.5 py-1 text-xs text-zinc-200 hover:border-indigo-500">Modifica</button>
+                    {confirmDeleteId === rid ? (
+                      <>
+                        <button type="button" onClick={() => void deleteRecord(rid)} className="rounded-lg bg-rose-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-rose-500">Conferma elimina</button>
+                        <button type="button" onClick={() => setConfirmDeleteId(null)} className="text-xs text-zinc-400 hover:text-white">Annulla</button>
+                      </>
+                    ) : (
+                      <button type="button" onClick={() => setConfirmDeleteId(rid)} className="rounded-lg border border-rose-900/60 px-2.5 py-1 text-xs text-rose-400 hover:bg-rose-950/30">Elimina</button>
+                    )}
+                  </div>
+                )}
                 {module === 'events' && <EventExtras event={row} people={peopleList} onUpdated={() => void refresh()} />}
                 <EntityAttachments entityId={rid} />
                 <EntityLinksPanel entityId={rid} entityKind={module === 'people' ? 'person' : module === 'places' ? 'place' : module === 'events' ? 'event' : 'knowledge'} />

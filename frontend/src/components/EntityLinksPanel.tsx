@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { api } from '../core/api'
 import { LinkIcon } from './Icons'
 
-type LinkItem = { id: string; source_id: string; target_id: string; type: string; label: string; notes?: string | null }
+type LinkItem = { id: string; source_id: string; target_id: string; type: string; label: string; other_label?: string; notes?: string | null }
 type EntityCandidate = { id: string; entity_type: string; label: string; subtitle: string }
 type LinkType = { name: string; label: string }
 
@@ -72,7 +72,7 @@ export default function EntityLinksPanel({ entityId, entityKind = 'knowledge' }:
                 <ul className="space-y-1">
                   {links.map((l) => (
                     <li key={l.id} className="flex items-center justify-between gap-2 text-xs text-zinc-300">
-                      <span><span className="text-indigo-400">{l.label}</span> · {l.target_id === entityId ? l.source_id.slice(0, 8) : l.target_id.slice(0, 8)}</span>
+                      <span><span className="text-indigo-400">{l.label}</span> · {l.other_label || (l.target_id === entityId ? l.source_id.slice(0, 8) : l.target_id.slice(0, 8))}</span>
                       <button type="button" onClick={() => void removeLink(l.id)} className="text-rose-400 hover:text-rose-300">×</button>
                     </li>
                   ))}
