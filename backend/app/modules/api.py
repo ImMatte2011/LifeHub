@@ -15,7 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.auth.dependencies import get_current_user
 from app.core.models import Entity, RolePermission, User
 from app.database import get_db
-from app.domain.models import Building, Contact, EntityFile, File as StoredFile, EntityTag, Event, FamilyTree, FamilyTreeMember, KnowledgeItem, Link, LinkType, Person, Place, PropertyDefinition, EntityType, Relationship, Tag, Visit, Participant
+from app.domain.models import Building, Contact, EntityFile, File as StoredFile, EntityTag, Event, EventChecklistItem, EventExpense, EventReminder, FamilyTree, FamilyTreeMember, KnowledgeItem, Link, LinkType, Person, Place, PropertyDefinition, EntityType, Relationship, Tag, Visit, Participant
 from app.config import settings
 
 async def enforce_module_permission(request: Request, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
@@ -507,6 +507,16 @@ async def create_place(body: PlaceIn, request: Request, db: AsyncSession = Depen
     await enabled(request, "places")
     await validate_domain_properties(db, "places", body.properties)
     if body.latitude is not None and body.longitude is not None: await enabled(request, "places", "maps")
+    dup_stmt = select(Place.id).join(Entity, Entity.id == Place.id).where(
+        Entity.deleted_at.is_(None),
+        func.lower(Place.name) == body.name.strip().lower(),
+    )
+    if body.address:
+        dup_stmt = dup_stmt.where(func.lower(Place.address) == body.address.strip().lower())
+    else:
+        dup_stmt = dup_stmt.where(Place.address.is_(None))
+    if await db.scalar(dup_stmt) is not None:
+        raise HTTPException(409, "Un luogo identico è già presente nel database")
     entity_id = await add_entity(db, user, "place")
     place = Place(id=entity_id, **body.model_dump()); db.add(place); await db.flush()
     if body.latitude is not None and body.longitude is not None and request.app.state.extension_manager.is_available("maps"):
@@ -654,6 +664,146 @@ async def remove_participant(event_id: uuid.UUID, person_id: uuid.UUID, request:
     pt = await db.get(Participant, (event_id, person_id))
     if not pt: raise HTTPException(404, "Participant not found")
     await db.delete(pt)
+
+
+class EventReminderIn(BaseModel):
+    remind_at: datetime
+    channel: str = "browser"
+    message: str | None = None
+
+
+class EventChecklistIn(BaseModel):
+    title: str = Field(min_length=1, max_length=255)
+    assigned_person_id: uuid.UUID | None = None
+
+
+class EventChecklistPatchIn(BaseModel):
+    done: bool | None = None
+    assigned_person_id: uuid.UUID | None = None
+
+
+class EventExpenseIn(BaseModel):
+    description: str = Field(min_length=1, max_length=255)
+    amount: float = Field(gt=0)
+    currency: str = "EUR"
+    paid_by_person_id: uuid.UUID | None = None
+    split_with: list[str] = Field(default_factory=list)
+
+
+@router.get("/events/{event_id}/reminders")
+async def list_event_reminders(event_id: uuid.UUID, request: Request, db: AsyncSession = Depends(get_db), _: User = Depends(get_current_user)):
+    await enabled(request, "events")
+    rows = (await db.execute(select(EventReminder).where(EventReminder.event_id == event_id).order_by(EventReminder.remind_at))).scalars().all()
+    return [{"id": str(r.id), "event_id": str(r.event_id), "remind_at": r.remind_at, "channel": r.channel, "message": r.message, "sent": r.sent} for r in rows]
+
+
+@router.post("/events/{event_id}/reminders", status_code=201)
+async def create_event_reminder(event_id: uuid.UUID, body: EventReminderIn, request: Request, db: AsyncSession = Depends(get_db), _: User = Depends(get_current_user)):
+    await enabled(request, "events")
+    if not await db.get(Event, event_id): raise HTTPException(404, "Event not found")
+    r = EventReminder(event_id=event_id, **body.model_dump())
+    db.add(r); await db.flush()
+    return {"id": str(r.id), "event_id": str(r.event_id), "remind_at": r.remind_at, "channel": r.channel, "message": r.message, "sent": r.sent}
+
+
+@router.patch("/events/{event_id}/reminders/{rem_id}")
+async def mark_reminder_sent(event_id: uuid.UUID, rem_id: uuid.UUID, request: Request, sent: bool = True, db: AsyncSession = Depends(get_db), _: User = Depends(get_current_user)):
+    await enabled(request, "events")
+    r = await db.get(EventReminder, rem_id)
+    if not r or r.event_id != event_id: raise HTTPException(404, "Reminder not found")
+    r.sent = sent
+    return {"id": str(r.id), "sent": r.sent}
+
+
+@router.delete("/events/{event_id}/reminders/{rem_id}", status_code=204)
+async def delete_event_reminder(event_id: uuid.UUID, rem_id: uuid.UUID, request: Request, db: AsyncSession = Depends(get_db), _: User = Depends(get_current_user)):
+    await enabled(request, "events")
+    r = await db.get(EventReminder, rem_id)
+    if not r or r.event_id != event_id: raise HTTPException(404, "Reminder not found")
+    await db.delete(r)
+
+
+@router.get("/events/{event_id}/checklists")
+async def list_event_checklists(event_id: uuid.UUID, request: Request, db: AsyncSession = Depends(get_db), _: User = Depends(get_current_user)):
+    await enabled(request, "events")
+    rows = (await db.execute(select(EventChecklistItem).where(EventChecklistItem.event_id == event_id).order_by(EventChecklistItem.title))).scalars().all()
+    return [{"id": str(c.id), "event_id": str(c.event_id), "title": c.title, "done": c.done, "assigned_person_id": str(c.assigned_person_id) if c.assigned_person_id else None} for c in rows]
+
+
+@router.post("/events/{event_id}/checklists", status_code=201)
+async def create_event_checklist(event_id: uuid.UUID, body: EventChecklistIn, request: Request, db: AsyncSession = Depends(get_db), _: User = Depends(get_current_user)):
+    await enabled(request, "events")
+    if not await db.get(Event, event_id): raise HTTPException(404, "Event not found")
+    c = EventChecklistItem(event_id=event_id, **body.model_dump())
+    db.add(c); await db.flush()
+    return {"id": str(c.id), "event_id": str(c.event_id), "title": c.title, "done": c.done, "assigned_person_id": str(c.assigned_person_id) if c.assigned_person_id else None}
+
+
+@router.patch("/events/{event_id}/checklists/{item_id}")
+async def update_event_checklist(event_id: uuid.UUID, item_id: uuid.UUID, body: EventChecklistPatchIn, request: Request, db: AsyncSession = Depends(get_db), _: User = Depends(get_current_user)):
+    await enabled(request, "events")
+    c = await db.get(EventChecklistItem, item_id)
+    if not c or c.event_id != event_id: raise HTTPException(404, "Checklist item not found")
+    if body.done is not None: c.done = body.done
+    if body.assigned_person_id is not None: c.assigned_person_id = body.assigned_person_id
+    return {"id": str(c.id), "done": c.done, "assigned_person_id": str(c.assigned_person_id) if c.assigned_person_id else None}
+
+
+@router.delete("/events/{event_id}/checklists/{item_id}", status_code=204)
+async def delete_event_checklist(event_id: uuid.UUID, item_id: uuid.UUID, request: Request, db: AsyncSession = Depends(get_db), _: User = Depends(get_current_user)):
+    await enabled(request, "events")
+    c = await db.get(EventChecklistItem, item_id)
+    if not c or c.event_id != event_id: raise HTTPException(404, "Checklist item not found")
+    await db.delete(c)
+
+
+@router.get("/events/{event_id}/expenses")
+async def list_event_expenses(event_id: uuid.UUID, request: Request, db: AsyncSession = Depends(get_db), _: User = Depends(get_current_user)):
+    await enabled(request, "events")
+    rows = (await db.execute(select(EventExpense).where(EventExpense.event_id == event_id))).scalars().all()
+    total = round(sum(e.amount for e in rows), 2)
+    balances: dict[str, float] = {}
+    for e in rows:
+        if e.settled:
+            continue
+        payers_id = str(e.paid_by_person_id) if e.paid_by_person_id else "unassigned"
+        participants = e.split_with or ([payers_id] if payers_id != "unassigned" else [])
+        if participants:
+            share = e.amount / len(participants)
+            balances[payers_id] = balances.get(payers_id, 0.0) + e.amount
+            for pid in participants:
+                balances[pid] = balances.get(pid, 0.0) - share
+    return {
+        "items": [{"id": str(e.id), "description": e.description, "amount": e.amount, "currency": e.currency, "paid_by_person_id": str(e.paid_by_person_id) if e.paid_by_person_id else None, "split_with": e.split_with, "settled": e.settled} for e in rows],
+        "total": total,
+        "balances": {k: round(v, 2) for k, v in balances.items()},
+    }
+
+
+@router.post("/events/{event_id}/expenses", status_code=201)
+async def create_event_expense(event_id: uuid.UUID, body: EventExpenseIn, request: Request, db: AsyncSession = Depends(get_db), _: User = Depends(get_current_user)):
+    await enabled(request, "events")
+    if not await db.get(Event, event_id): raise HTTPException(404, "Event not found")
+    e = EventExpense(event_id=event_id, **body.model_dump())
+    db.add(e); await db.flush()
+    return {"id": str(e.id), "description": e.description, "amount": e.amount, "currency": e.currency, "paid_by_person_id": str(e.paid_by_person_id) if e.paid_by_person_id else None, "split_with": e.split_with, "settled": e.settled}
+
+
+@router.patch("/events/{event_id}/expenses/{exp_id}")
+async def settle_event_expense(event_id: uuid.UUID, exp_id: uuid.UUID, request: Request, settled: bool = True, db: AsyncSession = Depends(get_db), _: User = Depends(get_current_user)):
+    await enabled(request, "events")
+    e = await db.get(EventExpense, exp_id)
+    if not e or e.event_id != event_id: raise HTTPException(404, "Expense not found")
+    e.settled = settled
+    return {"id": str(e.id), "settled": e.settled}
+
+
+@router.delete("/events/{event_id}/expenses/{exp_id}", status_code=204)
+async def delete_event_expense(event_id: uuid.UUID, exp_id: uuid.UUID, request: Request, db: AsyncSession = Depends(get_db), _: User = Depends(get_current_user)):
+    await enabled(request, "events")
+    e = await db.get(EventExpense, exp_id)
+    if not e or e.event_id != event_id: raise HTTPException(404, "Expense not found")
+    await db.delete(e)
 
 
 def _validate_single_value(data_type: str, enum_values: list | None, validation_regex: str | None, value) -> str | None:

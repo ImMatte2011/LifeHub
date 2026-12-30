@@ -172,6 +172,37 @@ class Participant(Base):
     role: Mapped[str | None] = mapped_column(String(100)); response: Mapped[str | None] = mapped_column(String(50))
 
 
+class EventReminder(Base):
+    __tablename__ = "reminders"; __table_args__ = {"schema": "events"}
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    event_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("events.events.id", ondelete="CASCADE"), nullable=False)
+    remind_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    channel: Mapped[str] = mapped_column(String(30), default="browser", nullable=False)
+    message: Mapped[str | None] = mapped_column(Text)
+    sent: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+
+
+class EventChecklistItem(Base):
+    __tablename__ = "checklists"; __table_args__ = {"schema": "events"}
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    event_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("events.events.id", ondelete="CASCADE"), nullable=False)
+    title: Mapped[str] = mapped_column(String(255), nullable=False)
+    done: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    assigned_person_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("people.persons.id", ondelete="SET NULL"))
+
+
+class EventExpense(Base):
+    __tablename__ = "expenses"; __table_args__ = {"schema": "events"}
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    event_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("events.events.id", ondelete="CASCADE"), nullable=False)
+    description: Mapped[str] = mapped_column(String(255), nullable=False)
+    amount: Mapped[float] = mapped_column(nullable=False)
+    currency: Mapped[str] = mapped_column(String(10), default="EUR", nullable=False)
+    paid_by_person_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("people.persons.id", ondelete="SET NULL"))
+    split_with: Mapped[list] = mapped_column(JSONB, default=list, nullable=False)
+    settled: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+
+
 class KnowledgeItem(Base):
     __tablename__ = "items"; __table_args__ = {"schema": "knowledge"}
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("core.entities.id", ondelete="CASCADE"), primary_key=True)

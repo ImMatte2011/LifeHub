@@ -1,6 +1,7 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { api } from '../core/api'
+import { MicIcon } from './Icons'
 
 type VoiceResult = {
   action: 'navigate' | 'search' | 'prefill'
@@ -18,6 +19,18 @@ export default function VoiceAssistant() {
   const [transcript, setTranscript] = useState('')
   const [status, setStatus] = useState('')
   const [busy, setBusy] = useState(false)
+
+  useEffect(() => {
+    if (open) window.dispatchEvent(new CustomEvent('lifehub-close-overlays', { detail: { source: 'voice' } }))
+  }, [open])
+
+  useEffect(() => {
+    const onClose = (e: Event) => {
+      if ((e as CustomEvent<{ source?: string }>).detail?.source !== 'voice') setOpen(false)
+    }
+    window.addEventListener('lifehub-close-overlays', onClose)
+    return () => window.removeEventListener('lifehub-close-overlays', onClose)
+  }, [])
 
   async function runCommand(text: string) {
     if (!text.trim()) return
@@ -78,7 +91,7 @@ export default function VoiceAssistant() {
   return (
     <div className="fixed bottom-5 right-5 z-50 flex flex-col items-end gap-2">
       {open && (
-        <div className="w-80 rounded-2xl border border-zinc-700 bg-zinc-950 p-4 shadow-2xl shadow-black/60">
+        <div className="animate-zoom-in w-80 rounded-2xl border border-zinc-700 bg-zinc-950 p-4 shadow-2xl shadow-black/60">
           <div className="flex items-center justify-between">
             <p className="text-xs font-semibold uppercase tracking-wider text-indigo-400">Assistente Vocale AI</p>
             <button type="button" onClick={() => setOpen(false)} className="text-zinc-500 hover:text-white">×</button>
@@ -91,7 +104,7 @@ export default function VoiceAssistant() {
               disabled={listening || busy}
               className={`flex-1 rounded-lg px-3 py-2 text-xs font-medium text-white ${listening ? 'bg-rose-600 animate-pulse' : 'bg-indigo-600 hover:bg-indigo-500'}`}
             >
-              {listening ? 'Sto ascoltando…' : '🎤 Parla ora'}
+              {listening ? 'Sto ascoltando…' : 'Parla ora'}
             </button>
           </div>
           <form
@@ -118,7 +131,7 @@ export default function VoiceAssistant() {
         title="Assistente Vocale AI (Locale)"
         className="flex h-12 w-12 items-center justify-center rounded-full bg-indigo-600 text-lg text-white shadow-lg shadow-indigo-950/60 hover:bg-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-400"
       >
-        🎤
+        <MicIcon size={20} />
       </button>
     </div>
   )

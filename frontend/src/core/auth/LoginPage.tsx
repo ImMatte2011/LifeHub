@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom'
 import { ApiError } from '../api'
 import { useAuth } from './AuthContext'
 import BrandMark from '../../components/BrandMark'
+import DbSwitcher from '../../components/DbSwitcher'
 
 export default function LoginPage() {
   const { login } = useAuth()
@@ -32,7 +33,10 @@ export default function LoginPage() {
   }
 
   return (
-    <div className="min-h-screen bg-zinc-950 flex items-center justify-center px-4">
+    <div className="min-h-screen bg-zinc-950 flex items-center justify-center px-4 relative">
+      <div className="fixed right-4 top-4 z-40">
+        <DbSwitcher allowAdd={false} />
+      </div>
       <div className="w-full max-w-sm">
         {/* Logo/wordmark */}
         <div className="mb-10 flex flex-col items-center gap-3 text-center">

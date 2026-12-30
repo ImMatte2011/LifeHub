@@ -92,7 +92,12 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
     headers['Authorization'] = `Bearer ${token}`
   }
 
-  const response = await fetch(`${getActiveProfile().apiBase.replace(/\/$/, '')}${path}`, { ...options, headers })
+  let response: Response
+  try {
+    response = await fetch(`${getActiveProfile().apiBase.replace(/\/$/, '')}${path}`, { ...options, headers })
+  } catch {
+    throw new ApiError(0, `Impossibile raggiungere il server (${getActiveProfile().apiBase}). Verifica l'URL nelle impostazioni DB.`)
+  }
 
   if (!response.ok) {
     const body = await response.json().catch(() => ({ detail: 'Unknown error' }))

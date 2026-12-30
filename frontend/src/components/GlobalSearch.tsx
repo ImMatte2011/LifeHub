@@ -33,7 +33,20 @@ export default function GlobalSearch() {
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [])
 
-  useEffect(() => { if (open) inputRef.current?.focus() }, [open])
+  useEffect(() => {
+    if (open) {
+      window.dispatchEvent(new CustomEvent('lifehub-close-overlays', { detail: { source: 'search' } }))
+      inputRef.current?.focus()
+    }
+  }, [open])
+
+  useEffect(() => {
+    const onClose = (e: Event) => {
+      if ((e as CustomEvent<{ source?: string }>).detail?.source !== 'search') setOpen(false)
+    }
+    window.addEventListener('lifehub-close-overlays', onClose)
+    return () => window.removeEventListener('lifehub-close-overlays', onClose)
+  }, [])
 
   useEffect(() => {
     const currentRequest = ++requestId.current
@@ -61,8 +74,8 @@ export default function GlobalSearch() {
 
   return <>
     <button type="button" onClick={() => setOpen(true)} className="rounded-lg border border-zinc-800 px-3 py-2 text-sm text-zinc-300 hover:border-zinc-600 hover:text-zinc-100" aria-keyshortcuts="Control+K Meta+K">Search</button>
-    {open && <div className="fixed inset-0 z-50 flex items-start justify-center bg-black/70 px-4 pt-[12vh] backdrop-blur-sm" onMouseDown={(event) => { if (event.target === event.currentTarget) close() }}>
-      <section role="dialog" aria-modal="true" aria-label="Global search" className="w-full max-w-2xl overflow-hidden rounded-2xl border border-zinc-700 bg-zinc-950 shadow-2xl">
+    {open && <div className="fixed inset-0 z-50 flex items-start justify-center bg-black/70 px-4 pt-[12vh] backdrop-blur-sm" onClick={close}>
+      <section role="dialog" aria-modal="true" aria-label="Global search" onClick={(e) => e.stopPropagation()} className="animate-zoom-in w-full max-w-2xl overflow-hidden rounded-2xl border border-zinc-700 bg-zinc-950 shadow-2xl">
         <form onSubmit={submit} className="flex flex-col gap-3 border-b border-zinc-800 p-4 sm:flex-row">
           <input ref={inputRef} value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search people, places, events, and knowledge…" className="min-w-0 flex-1 bg-transparent px-1 py-2 text-sm text-zinc-100 outline-none placeholder:text-zinc-600" aria-label="Search all LifeHub records" />
           <div className="flex items-center gap-2"><select aria-label="Filter by module" value={module} onChange={(event) => setModule(event.target.value)} className="rounded-lg border border-zinc-800 bg-zinc-900 px-2 py-2 text-xs text-zinc-300"><option value="">All modules</option>{modules.filter((item) => activeModules.includes(item)).map((item) => <option key={item} value={item}>{item}</option>)}</select><button type="button" onClick={close} className="rounded-lg px-2 py-2 text-xs text-zinc-500 hover:text-zinc-100">Close</button></div>

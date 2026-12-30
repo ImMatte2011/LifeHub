@@ -1,11 +1,12 @@
 import { useState } from 'react'
 import { api } from '../core/api'
+import { LinkIcon } from './Icons'
 
 type LinkItem = { id: string; source_id: string; target_id: string; type: string; label: string; notes?: string | null }
 type EntityCandidate = { id: string; entity_type: string; label: string; subtitle: string }
 type LinkType = { name: string; label: string }
 
-export default function EntityLinksPanel({ entityId }: { entityId: string }) {
+export default function EntityLinksPanel({ entityId, entityKind = 'knowledge' }: { entityId: string; entityKind?: 'person' | 'place' | 'event' | 'knowledge' }) {
   const [open, setOpen] = useState(false)
   const [links, setLinks] = useState<LinkItem[]>([])
   const [linkTypes, setLinkTypes] = useState<LinkType[]>([])
@@ -22,7 +23,8 @@ export default function EntityLinksPanel({ entityId }: { entityId: string }) {
         api.get<LinkType[]>('/link-types'),
       ])
       setLinks(l)
-      setLinkTypes(lt)
+      const personOnly = new Set(['parent', 'sibling', 'spouse'])
+      setLinkTypes(entityKind === 'person' ? lt : lt.filter((item) => !personOnly.has(item.name)))
     } finally {
       setLoading(false)
     }
@@ -58,8 +60,9 @@ export default function EntityLinksPanel({ entityId }: { entityId: string }) {
 
   return (
     <div className="mt-2 border-t border-zinc-800/80 pt-2">
-      <button type="button" onClick={() => void toggle()} className="text-xs text-indigo-400 hover:text-indigo-300">
-        {open ? 'Nascondi collegamenti' : '🔗 Collegamenti (People / Places / Altro)'}
+      <button type="button" onClick={() => void toggle()} className="inline-flex items-center gap-1.5 text-xs text-indigo-400 hover:text-indigo-300">
+        <LinkIcon />
+        <span>{open ? 'Nascondi collegamenti' : 'Collegamenti'}</span>
       </button>
       {open && (
         <div className="mt-2 space-y-2 rounded-lg border border-zinc-800 bg-zinc-950/80 p-3">

@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { api } from '../core/api'
+import { GlobeIcon } from './Icons'
 
 export default function TranslateButton({ row }: { row: Record<string, unknown> }) {
   const [lang, setLang] = useState('en')
@@ -33,8 +34,8 @@ export default function TranslateButton({ row }: { row: Record<string, unknown> 
           <option value="fr">FR</option>
           <option value="de">DE</option>
         </select>
-        <button type="button" disabled={busy} onClick={() => void translate()} className="text-[11px] text-indigo-400 hover:text-indigo-300">
-          {busy ? 'Traduco…' : '🌐 Traduci (AI)'}
+        <button type="button" disabled={busy} onClick={() => void translate()} className="inline-flex items-center gap-1 text-[11px] text-indigo-400 hover:text-indigo-300">
+          <GlobeIcon /><span>{busy ? 'Traduco…' : 'Traduci'}</span>
         </button>
       </div>
       {translated && (

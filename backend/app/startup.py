@@ -13,7 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
 from app.core.auth.service import hash_password
-from app.core.models import Module, Role, Setting, User
+from app.core.models import Module, Role, RolePermission, Setting, User
 from app.domain.models import EntityType, LinkType, PropertyDefinition
 from app.instance.loader import InstanceConfig
 
@@ -27,6 +27,30 @@ async def _ensure_admin_role(db: AsyncSession) -> Role:
         db.add(role)
         await db.flush()
         logger.info("Created role: admin")
+
+    # Seed standard customizable default roles if missing
+    default_roles = {
+        "viewer": ("Solo lettura su tutti i moduli", [("people", "read"), ("places", "read"), ("events", "read"), ("knowledge", "read"), ("shared", "read")]),
+        "contributor": ("Lettura e aggiunta record (no modifica/elimina)", [
+            ("people", "read"), ("people", "create"),
+            ("places", "read"), ("places", "create"),
+            ("events", "read"), ("events", "create"),
+            ("knowledge", "read"), ("knowledge", "create"),
+            ("shared", "read"), ("shared", "create"),
+        ]),
+        "editor": ("Accesso completo ai dati (senza amministrazione account)", [
+            ("people", "*"), ("places", "*"), ("events", "*"), ("knowledge", "*"), ("shared", "*"),
+        ]),
+    }
+    for rname, (rdesc, perms) in default_roles.items():
+        existing = (await db.execute(select(Role).where(Role.name == rname))).scalar_one_or_none()
+        if not existing:
+            new_role = Role(name=rname, description=rdesc, is_system=False)
+            db.add(new_role)
+            await db.flush()
+            for res, act in perms:
+                db.add(RolePermission(role_id=new_role.id, resource=res, action=act))
+    await db.flush()
     return role
 
 

@@ -1,5 +1,5 @@
 import { FormEvent, useEffect, useRef, useState } from 'react'
-import { useParams } from 'react-router-dom'
+import { useParams, useSearchParams } from 'react-router-dom'
 import { api } from '../core/api'
 import MapView from './MapView'
 import KnowledgeSchemaManager from '../components/KnowledgeSchemaManager'
@@ -9,6 +9,8 @@ import FieldEditorModal, { EditableField } from '../components/FieldEditorModal'
 import FamilyTreePanel from '../components/FamilyTreePanel'
 import EventExtras from '../components/EventExtras'
 import TranslateButton from '../components/TranslateButton'
+import ExplainButton from '../components/ExplainButton'
+import { BriefcaseIcon, DownloadIcon, HomeIcon } from '../components/Icons'
 
 type Row = Record<string, unknown>
 type Definition = EditableField
@@ -20,6 +22,8 @@ const buttonClass = 'rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text
 
 export default function ModulesPage() {
   const { module = '' } = useParams()
+  const [searchParams] = useSearchParams()
+  const urlType = searchParams.get('type') || ''
   const [rows, setRows] = useState<Row[]>([])
   const [types, setTypes] = useState<KnowledgeType[]>([])
   const [domainFields, setDomainFields] = useState<Definition[]>([])
@@ -48,6 +52,9 @@ export default function ModulesPage() {
   const [editingDomainField, setEditingDomainField] = useState<Definition | null>(null)
   const [aiFieldHelp, setAiFieldHelp] = useState<Record<string, string>>({})
   const [aiLoading, setAiLoading] = useState<string | null>(null)
+  const [saving, setSaving] = useState(false)
+  const [showAddForm, setShowAddForm] = useState(false)
+  const [expandedId, setExpandedId] = useState<string | null>(null)
   const formRef = useRef<HTMLFormElement>(null)
 
   async function refresh(typeFilter = filterType, relFilter = relativesFilter, grpFilter = placeGroupFilter) {
@@ -82,7 +89,48 @@ export default function ModulesPage() {
     finally { setLoading(false) }
   }
 
-  useEffect(() => { setRelativesFilter(''); setPlaceGroupFilter(''); void refresh(filterType, '', '') }, [module])
+  useEffect(() => {
+    setRelativesFilter('')
+    setPlaceGroupFilter('')
+    if (module === 'knowledge' && urlType) {
+      setSelectedType(urlType)
+      setFilterType(urlType)
+      void refresh(urlType, '', '')
+    } else {
+      if (module === 'knowledge') setFilterType('')
+      void refresh('', '', '')
+    }
+  }, [module, urlType])
+
+  useEffect(() => {
+    const onClose = (e: Event) => {
+      if ((e as CustomEvent<{ source?: string }>).detail?.source !== 'module-form') {
+        setAddingField(false)
+        setAddingType(false)
+      }
+    }
+    window.addEventListener('lifehub-close-overlays', onClose)
+    return () => window.removeEventListener('lifehub-close-overlays', onClose)
+  }, [])
+
+  useEffect(() => {
+    const mode = localStorage.getItem('lifehub_help_dismiss_mode') || 'blur'
+    if (Object.keys(aiFieldHelp).length === 0) return
+    if (mode === 'timer') {
+      const t = setTimeout(() => setAiFieldHelp({}), 8000)
+      return () => clearTimeout(t)
+    }
+    if (mode === 'click') {
+      const onClick = (e: MouseEvent) => {
+        const target = e.target as HTMLElement | null
+        if (target?.closest('button') && !target.closest('[data-explain-btn]')) {
+          setAiFieldHelp({})
+        }
+      }
+      window.addEventListener('click', onClick)
+      return () => window.removeEventListener('click', onClick)
+    }
+  }, [aiFieldHelp])
   useEffect(() => { setSortField(module === 'people' ? 'display_name' : module === 'places' || module === 'buildings' ? 'name' : module === 'events' ? 'starts_at' : 'title') }, [module])
   useEffect(() => {
     const syncTypes = () => { if (module === 'knowledge') void refresh() }
@@ -157,6 +205,8 @@ export default function ModulesPage() {
 
   async function create(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
+    if (saving) return
+    setSaving(true)
     const data = new FormData(event.currentTarget)
     const activeFields = module === 'knowledge' ? (types.find((item) => item.name === selectedType)?.properties ?? []) : domainFields
     const properties = Object.fromEntries(activeFields.map((property) => {
@@ -173,14 +223,16 @@ export default function ModulesPage() {
       if (module === 'knowledge') {
         await api.post('/knowledge', { entity_type: selectedType, title: data.get('title'), description: data.get('description') || null, notes: data.get('notes') || null, properties })
       }
-      event.currentTarget.reset()
+      formRef.current?.reset()
       if (module === 'places') {
         setLatitude('')
         setLongitude('')
       }
+      setShowAddForm(false)
       setMessage('Saved')
       await refresh()
     } catch (error) { setMessage(error instanceof Error ? error.message : 'Could not save') }
+    finally { setSaving(false) }
   }
 
   const title = module.charAt(0).toUpperCase() + module.slice(1)
@@ -246,14 +298,26 @@ export default function ModulesPage() {
   }
 
   function renderPropertyInput(property: Definition) {
-    const common = { name: `property:${property.name}`, required: property.required, className: inputClass, pattern: property.validation_regex || undefined }
+    const common = {
+      name: `property:${property.name}`,
+      required: property.required,
+      className: inputClass,
+      pattern: property.validation_regex || undefined,
+      onFocus: () => {
+        if ((localStorage.getItem('lifehub_help_dismiss_mode') || 'blur') === 'blur') {
+          setAiFieldHelp((prev) => {
+            const next = { ...prev }
+            delete next[`${module}:${selectedType}:${property.name}`]
+            return Object.keys(prev).length ? {} : prev
+          })
+        }
+      },
+    }
     const helpKey = `${module}:${selectedType}:${property.name}`
     return <label key={property.name} className="space-y-1 text-xs text-zinc-400">
       <span className="flex items-center justify-between gap-2">
         <span>{property.label}{property.required && <span className="text-rose-400"> *</span>}{property.validation_regex && <span className="ml-1 text-[10px] text-indigo-400">[regex]</span>}</span>
-        <button type="button" onClick={() => void requestFieldHelp(property)} disabled={aiLoading === helpKey} className="text-[11px] text-indigo-400 hover:text-indigo-300">
-          {aiLoading === helpKey ? '…' : '✨ AI Help'}
-        </button>
+        <ExplainButton loading={aiLoading === helpKey} onClick={() => void requestFieldHelp(property)} />
       </span>
       {property.data_type === 'enum' ? <select {...common}><option value="">Select…</option>{property.enum_values?.map((value) => <option key={value}>{value}</option>)}</select> : property.data_type === 'boolean' ? <select {...common}><option value="">Select…</option><option value="true">Yes</option><option value="false">No</option></select> : property.data_type === 'text' ? <textarea {...common} rows={2} /> : <input {...common} type={property.data_type === 'integer' || property.data_type === 'number' ? 'number' : property.data_type === 'date' ? 'date' : 'text'} step={property.data_type === 'number' ? 'any' : undefined} placeholder={property.data_type === 'file_path' ? 'e.g. Documents/photo.jpg' : undefined} />}
       {property.description && <span className="block text-zinc-500">{property.description}</span>}
@@ -291,15 +355,20 @@ export default function ModulesPage() {
     {editingDomainField && <FieldEditorModal endpoint={`/domain-schemas/${module}/fields/${editingDomainField.name}`} field={editingDomainField} onClose={() => setEditingDomainField(null)} onSaved={() => void refresh()} />}
 
     <section className="rounded-2xl border border-zinc-800 bg-zinc-900/50 p-5 sm:p-7">
-      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="text-lg font-medium">Add {module === 'knowledge' ? 'an item' : module === 'events' ? 'an event' : module === 'places' ? 'a place' : module === 'buildings' ? 'a building' : 'a person'}</h2>
-        {module === 'knowledge' && selectedType === 'article' && (
-          <button type="button" onClick={() => void autoFillArticle()} disabled={aiLoading === 'article'} className="rounded-lg bg-indigo-600/20 border border-indigo-500/40 px-3 py-1.5 text-xs font-medium text-indigo-300 hover:bg-indigo-600/30">
-            {aiLoading === 'article' ? 'Analisi in corso…' : '✨ Auto-compila & Riassumi da URL (AI)'}
+        <div className="flex items-center gap-2">
+          {showAddForm && module === 'knowledge' && selectedType === 'article' && (
+            <button type="button" onClick={() => void autoFillArticle()} disabled={aiLoading === 'article'} className="rounded-lg border border-sky-400/30 bg-[radial-gradient(ellipse_at_center,_rgba(56,189,248,0.24),_rgba(99,102,241,0.12)_70%,_transparent)] px-3 py-1.5 text-xs font-medium text-sky-200 hover:border-sky-300/60">
+              {aiLoading === 'article' ? 'Analisi in corso…' : 'Auto-compila & Riassumi da URL'}
+            </button>
+          )}
+          <button type="button" className={buttonClass} onClick={() => setShowAddForm((v) => !v)}>
+            {showAddForm ? 'Chiudi' : `+ Aggiungi ${module === 'knowledge' ? (types.find((t) => t.name === selectedType)?.label ?? 'elemento') : module}`}
           </button>
-        )}
+        </div>
       </div>
-      <p className="mb-4 text-xs text-zinc-500">To attach a photo or file, save the item first. Then use <span className="font-medium text-zinc-300">+ Add file</span> on its card in Records below.</p>
+      {showAddForm && <><p className="mb-4 mt-3 text-xs text-zinc-500">To attach a photo or file, save the item first. Then click the record card below to expand it and use <span className="font-medium text-zinc-300">+ Add file</span>.</p>
       <form ref={formRef} onSubmit={create} className="grid gap-4 sm:grid-cols-2">
         {module === 'people' && <>
           <label className="space-y-1 text-xs text-zinc-400">Display name<input required name="display_name" className={inputClass} /></label>
@@ -331,15 +400,44 @@ export default function ModulesPage() {
         </>}
         {module !== 'knowledge' && domainFields.map(renderPropertyInput)}
         {module === 'knowledge' && <><div className="space-y-2"><label className="block space-y-1 text-xs text-zinc-400">Type<select className={inputClass} value={selectedType} onChange={(e) => setSelectedType(e.target.value)}>{types.map((type) => <option key={type.name} value={type.name}>{type.label}</option>)}</select></label><div className="flex flex-wrap gap-4"><button type="button" className="text-xs font-medium text-indigo-400 hover:text-indigo-300" onClick={() => setAddingType((current) => !current)}>{addingType ? 'Cancel' : '+ Add type'}</button>{selectedType && <button type="button" className="text-xs font-medium text-indigo-400 hover:text-indigo-300" onClick={() => setAddingField((current) => !current)}>{addingField ? 'Cancel' : '+ Add field to this type'}</button>}</div>{addingType && <div className="flex gap-2"><input autoFocus value={newTypeLabel} onChange={(event) => setNewTypeLabel(event.target.value)} placeholder="For example: Football formation" className={inputClass} onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); void createType() } }} /><button type="button" className={buttonClass} onClick={() => void createType()}>Add type</button></div>}{addingField && <form onSubmit={createField} className="grid gap-3 rounded-xl border border-zinc-800 bg-zinc-950 p-4 sm:grid-cols-2"><p className="text-sm font-medium text-zinc-200 sm:col-span-2">New field for {types.find((type) => type.name === selectedType)?.label}</p><label className="space-y-1 text-xs text-zinc-400">Field name<input required autoFocus name="field_label" value={fieldLabel} onChange={(event) => setFieldLabel(event.target.value)} placeholder="e.g. Caliber" className={inputClass} /><span className="block text-zinc-600">A short name; its key is generated automatically.</span></label><label className="space-y-1 text-xs text-zinc-400">Data type<select className={inputClass} value={fieldType} onChange={(event) => setFieldType(event.target.value)}><option value="string">Short text</option><option value="text">Long text</option><option value="integer">Whole number</option><option value="number">Decimal number</option><option value="boolean">Yes / no</option><option value="date">Date</option><option value="file_path">File path</option><option value="enum">Choice list</option></select></label>{fieldType === 'file_path' && <p className="text-xs text-zinc-500 sm:col-span-2">Stores a path or reference as text. Use Files on a record card to upload an actual attachment.</p>}{fieldType === 'enum' && <label className="space-y-1 text-xs text-zinc-400 sm:col-span-2">Options, separated by commas<input required name="field_options" placeholder="e.g. 9mm, .45 ACP, .308" className={inputClass} /></label>}<label className="space-y-1 text-xs text-zinc-400 sm:col-span-2">Regex di validazione (opzionale)<input name="field_regex" placeholder="e.g. ^[A-Z]{2}[0-9]{3}[A-Z]{2}$" className={inputClass} /></label><label className="space-y-1 text-xs text-zinc-400 sm:col-span-2">Help text<textarea name="field_description" rows={2} placeholder="Explain what this field means or how to fill it in" className={inputClass} /></label><label className="flex items-center gap-2 text-xs text-zinc-400 sm:col-span-2"><input name="field_required" type="checkbox" className="accent-indigo-500" />Required when adding an item</label><div className="sm:col-span-2"><button className={buttonClass}>Add field</button></div></form>}</div><label className="space-y-1 text-xs text-zinc-400">Title<input required name="title" className={inputClass} /></label>{(types.find((type) => type.name === selectedType)?.properties ?? []).map(renderPropertyInput)}<label className="space-y-1 text-xs text-zinc-400 sm:col-span-2">Description<textarea name="description" className={inputClass} rows={2} /></label><label className="space-y-1 text-xs text-zinc-400 sm:col-span-2">Notes<textarea name="notes" className={inputClass} rows={2} /></label></>}
-        <div className="flex items-center gap-3 sm:col-span-2"><button disabled={loading} className={buttonClass}>Save</button>{message && <span className="text-sm text-zinc-400" role="status">{message}</span>}</div>
-      </form>
+        <div className="flex items-center gap-3 sm:col-span-2"><button disabled={loading || saving} className={buttonClass}>{saving ? 'Saving…' : 'Save'}</button>{message && <span className="text-sm text-zinc-400" role="status">{message}</span>}</div>
+      </form></>}
     </section>
 
     <section><div className="mb-4 flex flex-wrap items-center justify-between gap-3"><h2 className="text-xs font-medium uppercase tracking-widest text-zinc-500">Records</h2><div className="flex flex-wrap items-center gap-3">
       {module === 'places' && <input aria-label="Filter by group" className={`${inputClass} w-auto min-w-36`} value={placeGroupFilter} onChange={(e) => { const v = e.target.value; setPlaceGroupFilter(v); void refresh(filterType, relativesFilter, v) }} placeholder="Filtra gruppo (es. urbex)" />}
-      {module === 'events' && <button type="button" onClick={() => { void navigator.clipboard?.writeText(`${window.location.origin}/api/events/countdowns`); setMessage('URL Widget Pixel 11 copiato!') }} className="rounded-lg border border-zinc-700 px-3 py-1.5 text-xs text-zinc-300 hover:bg-zinc-900">📱 Copia URL Widget Pixel 11</button>}
+      {module === 'events' && <button type="button" onClick={() => { void navigator.clipboard?.writeText(`${window.location.origin}/api/events/countdowns`); setMessage('URL Widget Pixel 11 copiato!') }} className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-700 px-3 py-1.5 text-xs text-zinc-300 hover:bg-zinc-900"><DownloadIcon /><span>Copia URL Widget Pixel 11</span></button>}
       {module === 'knowledge' && <select aria-label="Filter by type" className={`${inputClass} w-auto min-w-36`} value={filterType} onChange={(event) => { const value = event.target.value; setFilterType(value); void refresh(value) }}><option value="">All types</option>{types.map((type) => <option key={type.name} value={type.name}>{type.label}</option>)}</select>}<button type="button" className={buttonClass} onClick={() => setFiltersOpen((value) => !value)}>{filtersOpen ? 'Hide filters' : `Filter & sort${filterRules.length ? ` · ${filterRules.length}` : ''}`}</button><span className="text-xs text-zinc-600">{visibleRows.length} / {rows.length}</span></div></div>
       {filtersOpen && <div className="mb-4 space-y-3 rounded-xl border border-zinc-800 bg-zinc-900/70 p-4"><div className="flex flex-wrap items-end gap-3"><label className="min-w-40 flex-1 space-y-1 text-xs text-zinc-400">Sort by<select className={inputClass} value={sortField} onChange={(event) => setSortField(event.target.value)}>{filterFields.map((field) => <option key={field.key} value={field.key}>{field.label}</option>)}</select></label><label className="space-y-1 text-xs text-zinc-400">Order<select className={inputClass} value={sortDirection} onChange={(event) => setSortDirection(event.target.value as 'asc' | 'desc')}><option value="asc">Ascending</option><option value="desc">Descending</option></select></label><button type="button" className={buttonClass} onClick={() => { setFilterRules((current) => [...current, { id: nextFilterId, field: filterFields[0]?.key ?? 'title', operator: 'contains', value: '' }]); setNextFilterId((value) => value + 1) }}>+ Add condition</button><button type="button" className="text-xs text-zinc-400 hover:text-white" onClick={() => setFilterRules([])}>Clear filters</button></div>{filterRules.map((rule) => <div key={rule.id} className="grid gap-2 sm:grid-cols-[1fr_0.8fr_1fr_auto]"><select aria-label="Filter field" className={inputClass} value={rule.field} onChange={(event) => setFilterRules((current) => current.map((item) => item.id === rule.id ? { ...item, field: event.target.value } : item))}>{filterFields.map((field) => <option key={field.key} value={field.key}>{field.label}</option>)}</select><select aria-label="Filter comparison" className={inputClass} value={rule.operator} onChange={(event) => setFilterRules((current) => current.map((item) => item.id === rule.id ? { ...item, operator: event.target.value as FilterRule['operator'] } : item))}><option value="contains">Contains</option><option value="is">Is</option><option value="is_not">Is not</option><option value="empty">Is empty</option><option value="not_empty">Is not empty</option></select><input aria-label="Filter value" className={inputClass} value={rule.value} disabled={rule.operator === 'empty' || rule.operator === 'not_empty'} onChange={(event) => setFilterRules((current) => current.map((item) => item.id === rule.id ? { ...item, value: event.target.value } : item))} placeholder="Value" /><button type="button" aria-label="Remove condition" className="px-2 text-zinc-500 hover:text-rose-400" onClick={() => setFilterRules((current) => current.filter((item) => item.id !== rule.id))}>×</button></div>)}{filterRules.length > 1 && <p className="text-xs text-zinc-600">All conditions must match.</p>}</div>}
-      {loading ? <p className="text-sm text-zinc-500">Loading…</p> : visibleRows.length === 0 ? <div className="rounded-xl border border-dashed border-zinc-800 p-8 text-center text-sm text-zinc-500">No records match these filters.</div> : <div className="grid gap-3 md:grid-cols-2">{visibleRows.map((row) => <article key={String(row.id)} className="rounded-xl border border-zinc-800 bg-zinc-900 p-4"><h3 className="font-medium text-zinc-100">{String(row.title ?? row.display_name ?? row.name ?? 'Record')}</h3>{Boolean(row.group_name) && <span className="mt-1 inline-block rounded-full border border-indigo-700/50 bg-indigo-950/40 px-2 py-0.5 text-[11px] text-indigo-300">{String(row.group_name)}</span>}{Boolean(row.entity_type) && <p className="mt-1 text-xs uppercase tracking-wide text-indigo-400">{types.find((type) => type.name === String(row.entity_type))?.label ?? String(row.entity_type)}</p>}{Boolean(row.description) && <p className="mt-1 text-sm text-zinc-400">{String(row.description)}</p>}{Boolean(row.notes) && <p className="mt-1 text-sm text-zinc-400">{String(row.notes)}</p>}{Boolean(row.home_place) && <p className="mt-1 text-xs text-zinc-400">🏠 Abitazione: {(row.home_place as { name: string }).name}</p>}{Boolean(row.work_place) && <p className="mt-1 text-xs text-zinc-400">💼 Lavoro: {(row.work_place as { name: string }).name}</p>}{Object.entries((row.properties as Record<string, unknown> | undefined) ?? {}).map(([key, value]) => <p key={key} className="mt-1 text-xs text-zinc-500">{(module === 'knowledge' ? types.flatMap((type) => type.properties) : domainFields).find((field) => field.name === key)?.label ?? key}: {String(value)}</p>)}<p className="mt-3 text-xs text-zinc-600">{row.starts_at ? new Date(String(row.starts_at)).toLocaleString() : row.address ? String(row.address) : ''}</p><TranslateButton row={row} />{module === 'events' && <EventExtras event={row} people={peopleList} onUpdated={() => void refresh()} />}<EntityAttachments entityId={String(row.id)} /><EntityLinksPanel entityId={String(row.id)} /></article>)}</div>}</section>
+      {loading ? <p className="text-sm text-zinc-500">Loading…</p> : visibleRows.length === 0 ? <div className="rounded-xl border border-dashed border-zinc-800 p-8 text-center text-sm text-zinc-500">No records match these filters.</div> : <div className="grid gap-3 md:grid-cols-2">{visibleRows.map((row) => {
+        const rid = String(row.id)
+        const isExpanded = expandedId === rid
+        const summaryLine = row.starts_at ? new Date(String(row.starts_at)).toLocaleString() : row.address ? String(row.address) : row.entity_type ? (types.find((type) => type.name === String(row.entity_type))?.label ?? String(row.entity_type)) : ''
+        return (
+          <article key={rid} className="rounded-xl border border-zinc-800 bg-zinc-900 p-4 transition hover:border-zinc-700">
+            <button type="button" onClick={() => setExpandedId(isExpanded ? null : rid)} className="flex w-full items-start justify-between gap-3 text-left">
+              <div className="min-w-0">
+                <h3 className="truncate font-medium text-zinc-100">{String(row.title ?? row.display_name ?? row.name ?? 'Record')}</h3>
+                <p className="mt-0.5 truncate text-xs text-zinc-500">{summaryLine}{row.group_name ? ` · ${String(row.group_name)}` : ''}</p>
+              </div>
+              <span className="shrink-0 text-xs text-indigo-400">{isExpanded ? 'Chiudi' : 'Dettagli'}</span>
+            </button>
+            {isExpanded && (
+              <div className="mt-3 border-t border-zinc-800/80 pt-3">
+                {Boolean(row.group_name) && <span className="mb-1 inline-block rounded-full border border-indigo-700/50 bg-indigo-950/40 px-2 py-0.5 text-[11px] text-indigo-300">{String(row.group_name)}</span>}
+                {Boolean(row.description) && <p className="mt-1 text-sm text-zinc-400">{String(row.description)}</p>}
+                {Boolean(row.notes) && <p className="mt-1 text-sm text-zinc-400">{String(row.notes)}</p>}
+                {Boolean(row.home_place) && <p className="mt-1 flex items-center gap-1.5 text-xs text-zinc-400"><HomeIcon /><span>Abitazione: {(row.home_place as { name: string }).name}</span></p>}
+                {Boolean(row.work_place) && <p className="mt-1 flex items-center gap-1.5 text-xs text-zinc-400"><BriefcaseIcon /><span>Lavoro: {(row.work_place as { name: string }).name}</span></p>}
+                {Object.entries((row.properties as Record<string, unknown> | undefined) ?? {}).map(([key, value]) => <p key={key} className="mt-1 text-xs text-zinc-500">{(module === 'knowledge' ? types.flatMap((type) => type.properties) : domainFields).find((field) => field.name === key)?.label ?? key}: {String(value)}</p>)}
+                <TranslateButton row={row} />
+                {module === 'events' && <EventExtras event={row} people={peopleList} onUpdated={() => void refresh()} />}
+                <EntityAttachments entityId={rid} />
+                <EntityLinksPanel entityId={rid} entityKind={module === 'people' ? 'person' : module === 'places' ? 'place' : module === 'events' ? 'event' : 'knowledge'} />
+              </div>
+            )}
+          </article>
+        )
+      })}</div>}</section>
   </div>
 }

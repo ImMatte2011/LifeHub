@@ -4,6 +4,7 @@ import { useAuth } from '../core/auth/AuthContext'
 import { Link } from 'react-router-dom'
 import KnowledgeSchemaManager from './KnowledgeSchemaManager'
 import BrandMark from './BrandMark'
+import { BookIcon, CalendarIcon, GridIcon, MapPinIcon, UserIcon } from './Icons'
 
 interface Module {
   name: string
@@ -13,11 +14,11 @@ interface Module {
   is_core: boolean
 }
 
-const MODULE_ICONS: Record<string, string> = {
-  people: '👤',
-  places: '📍',
-  events: '📅',
-  knowledge: '📚',
+const MODULE_ICONS: Record<string, JSX.Element> = {
+  people: <UserIcon className="text-indigo-400" />,
+  places: <MapPinIcon className="text-indigo-400" />,
+  events: <CalendarIcon className="text-indigo-400" />,
+  knowledge: <BookIcon className="text-indigo-400" />,
 }
 
 export default function Dashboard() {
@@ -100,10 +101,10 @@ export default function Dashboard() {
               <Link
                 key={mod.name}
                 to={`/modules/${mod.name}`}
-                className="bg-zinc-900 border border-zinc-800 rounded-xl p-5 flex items-start gap-4"
+                className="bg-zinc-900 border border-zinc-800 rounded-xl p-5 flex items-start gap-4 hover:border-indigo-700/60 transition"
               >
-                <span className="text-2xl leading-none mt-0.5">
-                  {MODULE_ICONS[mod.name] ?? '🔷'}
+                <span className="mt-0.5 flex h-8 w-8 items-center justify-center rounded-lg border border-zinc-800 bg-zinc-950">
+                  {MODULE_ICONS[mod.name] ?? <GridIcon className="text-indigo-400" />}
                 </span>
                 <div className="flex-1 min-w-0">
                   <div className="flex items-center gap-2">

@@ -1,21 +1,67 @@
-import { FormEvent, useState } from 'react'
+import { FormEvent, useEffect, useState } from 'react'
 import { DbProfile, getActiveProfile, getDbProfiles, saveDbProfiles, switchDbProfile } from '../core/api'
+import { DbIcon } from './Icons'
 
-export default function DbSwitcher() {
+export default function DbSwitcher({ allowAdd = true }: { allowAdd?: boolean }) {
   const [open, setOpen] = useState(false)
+
+  useEffect(() => {
+    if (open) window.dispatchEvent(new CustomEvent('lifehub-close-overlays', { detail: { source: 'db' } }))
+  }, [open])
+
+  useEffect(() => {
+    const onClose = (e: Event) => {
+      if ((e as CustomEvent<{ source?: string }>).detail?.source !== 'db') setOpen(false)
+    }
+    window.addEventListener('lifehub-close-overlays', onClose)
+    return () => window.removeEventListener('lifehub-close-overlays', onClose)
+  }, [])
   const [profiles, setProfiles] = useState<DbProfile[]>(() => getDbProfiles())
   const active = getActiveProfile()
   const [name, setName] = useState('')
   const [apiBase, setApiBase] = useState('')
+  const [error, setError] = useState('')
+  const [checking, setChecking] = useState(false)
 
-  function addProfile(e: FormEvent) {
+  async function addProfile(e: FormEvent) {
     e.preventDefault()
-    if (!name.trim() || !apiBase.trim()) return
-    const normalized = apiBase.trim().replace(/\/$/, '')
+    setError('')
+    const rawUrl = apiBase.trim().replace(/\/$/, '')
+    if (!name.trim() || !rawUrl) return
+    if (rawUrl !== '/api') {
+      try {
+        const parsed = new URL(rawUrl)
+        if (!['http:', 'https:'].includes(parsed.protocol)) {
+          setError('Usa http:// o https://')
+          return
+        }
+      } catch {
+        setError('URL non valido (es. http://192.168.1.50:8000)')
+        return
+      }
+    }
+    const targetBase = rawUrl.endsWith('/api') ? rawUrl : `${rawUrl}/api`
+    if (profiles.some((p) => p.apiBase.toLowerCase() === targetBase.toLowerCase())) {
+      setError('Esiste già un database con questo URL.')
+      return
+    }
+    setChecking(true)
+    try {
+      const ctrl = new AbortController()
+      const timer = setTimeout(() => ctrl.abort(), 3500)
+      const res = await fetch(`${targetBase}/health`, { signal: ctrl.signal })
+      clearTimeout(timer)
+      if (!res.ok) throw new Error(`HTTP ${res.status}`)
+    } catch {
+      setError(`Server non raggiungibile su ${targetBase}/health`)
+      setChecking(false)
+      return
+    }
+    setChecking(false)
     const next: DbProfile = {
       id: `db_${Date.now()}`,
       name: name.trim(),
-      apiBase: normalized.endsWith('/api') ? normalized : `${normalized}/api`,
+      apiBase: targetBase,
       token: null,
     }
     const updated = [...profiles, next]
@@ -42,12 +88,12 @@ export default function DbSwitcher() {
         title="Cambia database / istanza LifeHub"
         className="hidden sm:flex items-center gap-1.5 rounded-xl border border-zinc-700 bg-zinc-900/80 px-2.5 py-1.5 text-xs text-zinc-300 hover:border-indigo-500/70 hover:text-white"
       >
-        <span>🗄️</span>
+        <span><DbIcon className="text-indigo-400" /></span>
         <span className="max-w-28 truncate">{active.name}</span>
       </button>
 
       {open && (
-        <div className="absolute right-0 top-[calc(100%+0.5rem)] z-50 w-80 rounded-2xl border border-zinc-700 bg-zinc-950 p-4 shadow-2xl shadow-black/60">
+        <div className="animate-zoom-in absolute right-0 top-[calc(100%+0.5rem)] z-50 w-80 rounded-2xl border border-zinc-700 bg-zinc-950 p-4 shadow-2xl shadow-black/60">
           <div className="flex items-center justify-between">
             <p className="text-xs font-semibold uppercase tracking-wider text-indigo-400">Database / Istanze</p>
             <button type="button" onClick={() => setOpen(false)} className="text-zinc-500 hover:text-white">×</button>
@@ -68,12 +114,15 @@ export default function DbSwitcher() {
             ))}
           </div>
 
-          <form onSubmit={addProfile} className="mt-3 space-y-2 border-t border-zinc-800 pt-3">
-            <p className="text-[11px] font-medium text-zinc-400">+ Aggiungi database / istanza</p>
-            <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Nome (es. Lavoro, Test)" className="w-full rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1.5 text-xs text-zinc-100" required />
-            <input value={apiBase} onChange={(e) => setApiBase(e.target.value)} placeholder="URL (es. http://192.168.1.50:8000)" className="w-full rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1.5 text-xs text-zinc-100" required />
-            <button className="w-full rounded-lg bg-indigo-600 py-1.5 text-xs font-medium text-white hover:bg-indigo-500">Aggiungi e passa</button>
-          </form>
+          {allowAdd && (
+            <form onSubmit={addProfile} className="mt-3 space-y-2 border-t border-zinc-800 pt-3">
+              <p className="text-[11px] font-medium text-zinc-400">+ Aggiungi database / istanza</p>
+              <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Nome (es. Lavoro, Test)" className="w-full rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1.5 text-xs text-zinc-100" required />
+              <input value={apiBase} onChange={(e) => setApiBase(e.target.value)} placeholder="URL (es. http://192.168.1.50:8000)" className="w-full rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1.5 text-xs text-zinc-100" required />
+              {error && <p className="text-[11px] text-rose-400">{error}</p>}
+              <button disabled={checking} className="w-full rounded-lg bg-indigo-600 py-1.5 text-xs font-medium text-white hover:bg-indigo-500 disabled:opacity-50">{checking ? 'Verifica connessione…' : 'Verifica e passa'}</button>
+            </form>
+          )}
         </div>
       )}
     </div>
